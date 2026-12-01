@@ -723,3 +723,20 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 中芯核对上交所和港交所发行人目录及[10 月股本月报](https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1105/2026110501765.pdf)，A 股不变，港股净增 59,731 股来自期权和股权奖励。核实 [11 月 12 日交易时段后披露 Q3 及次日上午说明会](https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1030/2026103001126_c.pdf)，将日程放入催化模块。另核对联电和台积电 10 月经营数据。中芯 IR 独立页面返回 403，以沪港正式公告覆盖发行人披露。三家沿用截止时已公布财报口径和既有估值能力限制。
 - 实际 `.venv/Scripts/python.exe -m pytest -q` 为 912 passed、2 skipped in 160.49s，本机符号链接相关两项跳过。实际 `tmp/rehearse-nov11-history-update.py` 使用生产公开快照及最终提交包在内存库验证旧哈希、三份文档、回执、成功水位和真实 Markdown/JSON 导出。临时文件位于 ignored `tmp/`，业务代码未改。
 - 用 StockWatcher 提交 `research-20261111-045942-history-v1`。最终回执与 `tmp/check-nov11-research-receipt.py` 只读核对均确认三家 `completed`，v2 → v3，`committed=true`、`exported=true`。再次读取快照确认 v3 哈希与回执一致，三家 `gaps=[]`，`covered_through` 与 `window_from` 均为 `2026-11-11T04:59:42+08:00`。项目 `RESEARCH_DAILY_PROMPT.md` 补入正式同本回退与待披露日程规则。此次实际更新经生产队列验证，云端下一次定时运行结果尚待观测，云端任务正文未在本轮同步。
+
+## 2026-12-01 云端研究长期停滞与中芯更新失败只读诊断
+
+- 操作者要求检查近期自动任务持续失败。本次读取原云端聊天、StockWatcher 生产摘要与 11/12、11/20、11/24、11/30 回执。三家仍 v3，水位均为 11/11 04:59:42。抽查旧运行是正常处理的 incomplete；11/26、11/27 和 12/1 云端报告未提交，生产最新入队仍为 11/30。不是每轮均发生同一种接口失败。
+- 11/30 编号 `stockwatcher-20261130-045837-asia-shanghai` 的中芯 UPDATE 确为 failed / validation_or_backup_failed，其他两家 incomplete，全部 committed/exported=false。实际 `.venv/Scripts/python.exe tmp/check-research-validation.py stockwatcher-20261130-045837-asia-shanghai` 两次只读复验生产已保存项：相同 worker 镜像内只执行纯 `_validate`，以提交和当前时钟均结构有效，但 fundamental=false，唯一原因 latest_financial_period_not_reconciled。financial_review 的 period=2026Q3/source_id=SMQ326CAS、latest_available_checked=true，财务质量指标有匹配项，但该章节没有 fact 引用此来源。既有 v3 fundamental=true，故在备份前触发就绪状态退化保护。公司/as_of匹配，原保存内容一致，database_changes=0；未运行 process_one、备份、导出或重新提交。
+- 独立源码复核确认 UPDATE+complete=false 可入队，前置校验成功后仍会转 incomplete、不保存文档。它不是此次 validation_or_backup_failed 的单独原因，却是修复引用后仍阻止发布的第二道条件。未完成检查不会合并为有效基线，失败项不会自动重排，通用错误码也缺具体阶段/字段。不能为发布直接将未完成覆盖改为 true。
+- 实际 `.venv/Scripts/python.exe tmp/check-nov11-research-receipt.py stockwatcher-20261125-045941-asia-shanghai` 核实当时报告为 queued 的任务已全部终结为 incomplete，不是长期积压。线上业务 SHA 仍 f6ce3c68c261468b89f96040f4c6c78f96096a26、schema6。当前云端 view 仅显示任务卡，未取得保存正文；本地历史明确11/11当轮修订未同步，但不能据此断言12/1仍未同步。没有 token/执行时限/凭证故障的确证。
+- 新增 RESEARCH_UPDATE_DIAGNOSIS_20261201.md 保存分阶段证据、确切字段失配、完整覆盖合同和修复顺序。本次为只读诊断与文档记录，业务代码、生产数据、自动任务、监控配置未修改，没有发送外部消息。未重复完整 pytest，未把历史测试或本次诊断当作未来自动运行已修复；后续仍需实施并验收修复。
+
+## 2026-12-01 研究部分覆盖保存与缺失链接恢复（发布进行中）
+
+- 操作者授权实施修复，明确要求寻找其他可信来源，无法取得原始可信数据时可暂标缺失链接。ResearchUpdates 保持合同1/schema6，允许有实质变化且文档校验通过的 UPDATE 在 coverage 不完整时保存、导出，保留 gaps 和旧成功水位。coverage_anchor 持久化于既有回执JSON，连续部分更新也保留原 window_from；NO_CHANGE 完整覆盖后才推进，INCOMPLETE 仍不保存文档。
+- 文档校验、公司/截止错配、基本面就绪状态退化、旧档读取、备份分别返回安全阶段错误码。退化防护继续保留，财务核查关联给出六项布尔诊断；snapshot 增加不含身份、编号或正文的 last_attempt 与明确合同要求。门户显示内容保存与覆盖待补核两个结果。备份不持数据库写事务，冲突/旧截止/校验失败不备份。
+- 原11/30提交包已从生产只读恢复到ignored工作目录，canonical hash与原记录一致。重新读取港交所IFRS、巨潮CAS、上证e互动正式原件，补 financial_quality 的 CAS事实引用；另核IFRS p12购建物业厂房设备现金流出和CAS p16年前三季度长期资产现金支出，移除已取得的现金购建缺口。公司IR金融资料页403，完整跨准则逐项调节、股份变动原件尚未闭环，明确用unknown/缺失链接及coverage.gaps保留，未伪造来源或补齐水位。
+- 实际 `.venv/Scripts/python.exe tmp/prepare-research-recovery.py`、`tmp/rehearse-research-recovery.py` 验证真实中芯恢复包：fundamental=true、部分coverage可committed/exported、旧窗口与缺失项保留、实际SQLite备份integrity ok、Markdown/JSON导出及幂等通过。此为离线演练，尚未生产提交。实际研究/API/MCP/worker/门户相关专项为97 passed、1 skipped；完整 `.venv/Scripts/python.exe -m pytest -q` 为929 passed、2 skipped in175.62s，两项为本机符号链接限制，Linux CI待核。
+- DAILY/CREATE/API三份文档同步逐公司闭环、可信同本回退、缺失链接与财务来源关联、新回执规则。云任务直接update入口仅接受本地任务类型；桌面控制初始化失败。用户随后明确授权向原云端任务聊天发送更新指令，已发送4189字符新版正文，要求仅更新既有工作日05:00任务并回读保存结果，不立即运行研究。平台保存回执仍待核实，未将发出消息视为更新成功。
+- 实际 `tmp/deploy-current.py baseline` 捕获生产旧镜像f6ce3c6、schema6、配置/环境/研究/DDL指纹及研究/投递/异步/候选队列全空。独立研究MCP网关需单独同镜像同步，已准备仅改其compose镜像与BUILD_SHA的ignored验收工具，认证验收使用现有StockWatcher连接器。尚待本轮提交、CI发布、网关同步、真实恢复及最终验收；其他既有本地笔记保留。

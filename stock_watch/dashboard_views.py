@@ -110,6 +110,10 @@ def render_stock(view, csrf_token=''):
                     'committed_export_pending':'已入库，等待导出'}
         body += '<p>最近任务状态：'+e(statuses.get(update.get('task_status'), '暂无任务'))+'</p>'
         body += '<p>导出状态：'+e({'exported':'已导出','pending':'待恢复导出','not_required':'本次无需导出'}.get(update.get('export_status'),'暂无记录'))+'</p>'
+        if update.get('coverage_complete') is False:
+            body += '<p>覆盖核验：仍有资料待补核，已核实的研究变化可独立保存。</p>'
+        elif update.get('coverage_complete') is True:
+            body += '<p>覆盖核验：本次窗口已核验完成。</p>'
         gaps = update.get('gaps', [])
         body += '<p>覆盖缺口：'+(e('；'.join(str(gap) for gap in gaps)) if gaps else '暂无已记录缺口')+'</p></section>'
     baseline = r.get('baseline')

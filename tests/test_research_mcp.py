@@ -149,6 +149,61 @@ def test_real_mcp_update_roundtrip(oauth):
         assert snap['companies'][0]['document']==document
 
 
+def test_mcp_partial_update_exports_missing_link_and_later_repairs_coverage(oauth, tmp_path):
+    """A missing original must not discard verified changes or skip its old window."""
+    import copy
+    from stock_watch.research import SECTIONS, ResearchStore
+    from stock_watch.research_cli import _export
+    from stock_watch.research_updates import ResearchUpdates
+
+    settings, config, sign = oauth
+    settings = replace(settings, research_apply_enabled=True)
+    old, cutoff = '2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z'
+    original = dict(schema_version=1, company=dict(company_id='gigadevice', name='GigaDevice'),
+                    securities=[dict(symbol='603986.SH', market='SH', currency='CNY')], as_of=old,
+                    sections={name:dict(statements=[dict(kind='unknown', text='Not verified', evidence_ids=[])]) for name in SECTIONS},
+                    sources=[], assumptions=[], monitor_mappings=[])
+    conn = connect(settings.database_path)
+    base = ResearchStore(conn).append_baseline(original, old)
+    conn.close()
+    document = copy.deepcopy(original)
+    document['as_of'] = cutoff
+    missing = '缺失链接：原始股份变动文件暂未取得，保持待核。'
+    document['sections']['governance']['statements'][0]['text'] = missing
+    item = dict(company_id='gigadevice', expected_base_hash=base['content_hash'], result='UPDATE',
+                document=document, summary='Save reviewed changes with a missing original',
+                coverage=dict(**{'from':old, 'through':cutoff}, complete=False,
+                              sources=[dict(url='https://example.org/original', status='failed')], gaps=[missing]))
+    payload = dict(contract_version=1, run_id='mcp-partial', as_of=cutoff, items=[item])
+    backups = []
+    with TestClient(create_mcp_app(settings, config), base_url='https://stock.example') as client:
+        assert tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_submit_update', arguments=dict(payload=payload))))['status']=='queued'
+        conn = connect(settings.database_path)
+        updates = ResearchUpdates(conn)
+        assert updates.process_one(now=cutoff, apply_enabled=True, before_apply=lambda cid:backups.append(cid),
+                                   exporter=lambda cid:_export(ResearchStore(conn), tmp_path/'reports'))
+        conn.close()
+        receipt = tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_get_run_status', arguments=dict(run_id='mcp-partial'))))['items'][0]
+        assert receipt['status']=='completed' and receipt['committed'] and receipt['exported']
+        assert receipt['coverage_complete'] is False and receipt['covered_through'] is None
+        snap = tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_get_snapshot', arguments=dict(company_ids=['gigadevice'], full=True))))['companies'][0]
+        assert snap['version']==2 and snap['as_of']==cutoff
+        assert snap['window_from']==old and snap['gaps']==[missing]
+        assert snap['document']['sections']['governance']['statements'][0]['text']==missing
+        assert any(missing in p.read_text(encoding='utf-8') for p in (tmp_path/'reports').rglob('*.md'))
+        repaired = dict(company_id='gigadevice', expected_base_hash=snap['hash'], result='NO_CHANGE', summary='Original coverage now checked',
+                        coverage=dict(**{'from':old, 'through':cutoff}, complete=True,
+                                      sources=[dict(url='https://example.org/original', status='ok')], gaps=[]))
+        followup = dict(contract_version=1, run_id='mcp-coverage-repaired', as_of=cutoff, items=[repaired])
+        tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_submit_update', arguments=dict(payload=followup))))
+        conn = connect(settings.database_path)
+        assert ResearchUpdates(conn).process_one(now=cutoff, apply_enabled=True)
+        conn.close()
+        snap = tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_get_snapshot', arguments=dict(company_ids=['gigadevice']))))['companies'][0]
+        assert snap['version']==2 and snap['covered_through']==cutoff and snap['gaps']==[]
+    assert backups==['gigadevice']
+
+
 @pytest.mark.parametrize('raw',[b'{',b'{"jsonrpc":"2.0","jsonrpc":"2.0"}',b'{"x":NaN}',b'{"x":Infinity}',b'{"x":'+b'['*40+b'0'+b']'*40+b'}'])
 def test_mcp_strict_json_body(oauth,raw):
     settings,config,sign=oauth

@@ -1,6 +1,6 @@
 # 云端研究更新接口与配置
 
-三个HTTP接口、worker更新、历史归档和网页状态已部署生产，2026-11-06业务版本2e28e5b/schema6，独立MCP网关同版本；Auth0账户/刷新/公开发现/真实JWT只读往返已验证。生产已开启受限REST接口及正式保存开关，三家公司dry-run回执已验证，未制造新研究版本。操作者已确认网页连接返回三家摘要，仅StockWatcher自动执行权限已更新成功。**2026-11-06操作者确认ChatGPT网页云端定时任务已创建**；平台任务ID、实际配置及首次运行回执仍待核对。执行计划见 [RESEARCH_CLOUD_PLAN.md](RESEARCH_CLOUD_PLAN.md)，任务正文见 [RESEARCH_DAILY_PROMPT.md](RESEARCH_DAILY_PROMPT.md)，创建消息留档见 [CREATE_RESEARCH_CLOUD_TASK.md](CREATE_RESEARCH_CLOUD_TASK.md)。计划时间为周一至周五05:00、Asia/Shanghai。
+研究接口、worker、历史归档和网页状态已部署。2026-11-11 补核任务的真实回执确认三家公司 v2 → v3，均已保存和导出。既有云端任务为 `Automation_532af7615fa0819195d8f04b69954f17`，计划为周一至周五北京时间 05:00、Asia/Shanghai。2026-12-01 本地修订加入部分覆盖保存、逐公司回查和分阶段诊断，服务端发布、云端保存正文及真实更新回执分别验收，以 [PROGRESS.md](PROGRESS.md) 的实际记录为准。执行计划见 [RESEARCH_CLOUD_PLAN.md](RESEARCH_CLOUD_PLAN.md)，任务正文见 [RESEARCH_DAILY_PROMPT.md](RESEARCH_DAILY_PROMPT.md)，既有任务更新消息见 [CREATE_RESEARCH_CLOUD_TASK.md](CREATE_RESEARCH_CLOUD_TASK.md)。
 
 ## 运行与迁移
 
@@ -31,9 +31,9 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 
 | 方法与路径 | 输入与输出 |
 | --- | --- |
-| `GET /api/research/v1/snapshot` | 默认摘要。`company_ids=gigadevice,alibaba`选子集；`full=true`返回完整研究。公司项含版本、hash、semantic_hash、as_of、last_checked、last_updated、covered_through、window_from、lookback_start、gaps和report_path。 |
+| `GET /api/research/v1/snapshot` | 默认摘要。`company_ids=gigadevice,alibaba`选子集；`full=true`返回完整研究。公司项含版本、hash、semantic_hash、as_of、last_checked、last_updated、covered_through、window_from、lookback_start、gaps、last_attempt和report_path。`last_attempt` 提供最近尝试的状态及安全诊断。 |
 | `POST /api/research/v1/updates` | 严格JSON，受理返回202与执行回执。拒绝重复键、NaN、越界公司、超深/超大输入。HTTP202不表示研究已更新。 |
-| `GET /api/research/v1/runs/{run_id}` | 仅返回本调用身份的任务；他人/未知任务404。返回各公司旧新版本/hash、committed/exported、状态、错误码和report_path。 |
+| `GET /api/research/v1/runs/{run_id}` | 仅返回本调用身份的任务；他人/未知任务404。返回各公司旧新版本/hash、committed/exported、状态、错误码、安全诊断、coverage_complete、coverage_anchor、covered_through、gaps和report_path。 |
 
 提交文档字段：
 
@@ -47,13 +47,67 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 
 `as_of`、coverage时间等使用带时区ISO8601。满足 `from <= through <= as_of <= 服务器当前时间`；UPDATE研究文档 `as_of` 必须等于顶层截止。document沿用现有schema1完整十部分格式、精确财务值/证据引用/时间顺序和能力限制。文档校验失败仅该公司失败，整体JSON/合同畸形则拒绝整个请求。
 
-UPDATE保存前在短事务再次检查旧hash。旧指纹不匹配返回conflict，须读取新快照重新研究，不可强制覆盖。不能用不完整研究让既有fundamental就绪基线退化；基础就绪校验不代表自动证明研究深度与事实正确，云端仍须遵守 [研究标准](RESEARCH_BASELINE.md)。
+UPDATE保存前在短事务再次检查旧hash。旧指纹不匹配返回conflict，须读取新快照重新研究，不可强制覆盖。既有 `fundamental=true` 的基线仍有就绪防退化校验，部分覆盖更新也要满足该条件。结构和就绪校验通过后，云端仍须按 [研究标准](RESEARCH_BASELINE.md) 对事实与研究结论负责。
+
+### 文档与财务复核关联
+
+UPDATE以当前完整基线为基础保留仍有效内容，追加有证据的实质新增或更正。十部分均须保留有效陈述，商业模式、盈利驱动、财务质量、风险四部分各须有证据支持的事实；至少保留一条有证据的核心假设和一条有证据的监控映射。
+
+`financial_review` 切换新财报时，下列关联须一起完成。
+
+| 检查项 | 要求 |
+| --- | --- |
+| 来源 | `financial_review.source_id` 存在于 `document.sources`，其公开和可得时间满足材料截止要求。 |
+| 事实 | `sections.financial_quality.statements` 至少一条 `kind=fact` 的 `evidence_ids` 包含该来源 ID，正文说明对应报告期间及会计口径。 |
+| 指标 | `sections.financial_quality.metrics` 至少一项 `period` 与 `financial_review.period` 字符串完全相同，且 `evidence_ids` 包含该来源 ID。 |
+| 核验标记 | `financial_review.latest_available_checked=true` 有实际财报和目录核验支持。 |
+
+仅添加新指标、只改 `source_id` 或期间，会使上述关联不完整。服务器通过 `financial_review_links` 和 `readiness_reasons` 返回安全诊断。关联检查包括六个布尔字段 `review_present`、`latest_available_checked`、`source_exists`、`fact_references_source`、`metric_references_source`、`metric_matches_period`，最后一项同时检查该指标的期间及来源。云端补齐实际关联后重新提交。未取得新报告时保留已核历史财务及未知项，按真实核验结果填写标记。不得通过假事实、改期、编造引用或更改请求的就绪标记绕过校验。
+
+每条文档来源都有 `id/url/title/published_at/available_at/ingested_at/locator`，ID唯一、URL为真实公开HTTP(S)地址。公开日无法可靠确定时 `published_at` 可为null，其余时间和定位须真实。公开时间不晚于可得时间，可得时间同时不晚于材料截止和实际取得时间，实际取得时间不晚于当前时间。仅日期精度须在定位中注明并使用保守可得时点。
+
+陈述使用 `kind/text/evidence_ids`，其中 `kind` 为 `fact/inference/assumption/unknown`。事实须有真实来源引用，未知项可使用空引用。指标使用 `name/value/period/unit/currency/basis/evidence_ids`，数值为整数或精确十进制字符串，必须有证据。所有引用均须指向文档中存在的来源。阿里财年、重列分部和GAAP/non-GAAP，中芯IFRS美元/CAS人民币，兆易产品、渠道和并表口径分别注明。
+
+### 内容保存与覆盖水位
+
+| 结果与覆盖 | 内容处理 | 覆盖处理 |
+| --- | --- | --- |
+| 有效且有实质变化的 `UPDATE`，覆盖完整 | 保存新版本并导出。 | 推进 `covered_through`，清除已解决缺口。 |
+| 有效且有实质变化的 `UPDATE`，`complete=false` 或仍有失败来源、缺口、覆盖断档 | 保存已核实的新版本并导出。 | `coverage_complete=false`，保留成功水位和具体缺口。 |
+| `NO_CHANGE`，覆盖完整 | 保留版本及基线 `as_of`。 | 更新检查时间和成功水位。 |
+| `NO_CHANGE`，覆盖不完整 | 记录为 `incomplete`。 | 保留成功水位和缺口。 |
+| `INCOMPLETE` | 只记录检查与缺口。 | 保留成功水位。 |
+| 文档、就绪、备份或保存失败，或版本冲突 | 返回对应阶段错误。 | 按回执确认原成功水位。 |
 
 `NO_CHANGE` 不刷新基线as_of，不增版本；同内容仅as_of/ingested_at或集合排序变化也按无变化处理。来源公开/可得时间、事实、财务期间/口径、假设与证据更正仍参与内容比较。无既有基线时NO_CHANGE记为incomplete。
 
-完整覆盖需要至少一个成功来源、无failed来源/缺口，并从已成功水位（首次为基线as_of）或更早开始。INCOMPLETE、来源失败、覆盖断档不推进水位。周一或漏跑后从快照window_from继续，按lookback_start复查最近七天；不要固定仅查24小时，也不要把触发时间当成功水位。
+完整覆盖需要 `complete=true`、至少一个成功来源、全部来源 `ok`、`gaps=[]`，并从成功水位（首次为基线 `as_of`）或更早开始。`coverage_anchor` 持久保存原覆盖起点，首次部分更新即使推进研究 `as_of` 也继续从该起点补查。周一或漏跑后用快照 `window_from` 续接，按 `lookback_start` 回看七天。正文记录公司尚未披露的数据及能力未知项；`coverage.gaps` 记录截至截止仍未核实的相关已披露资料或未覆盖窗口，客户端须保留仍未解决的旧缺口，取得对应核验证据后再移除。
+
+来源主站失败时查其他交易所、监管机构、公司IR或可信发行人同本，核对发行人、标题、编号、期间和正文表格。经同本完成核实后，在覆盖来源列实际成功读取链接，摘要说明读取过程。关键原件仍未取得时，正文用 `unknown` 写明“缺失链接”、文件、待核字段、实际尝试来源和下次条件，覆盖记录相应缺口。确有已知URL且实际访问失败才登记 `failed`，链接尚未定位时只记录真实目录或搜索入口；不得猜URL、编来源或引用搜索摘要生成财务事实。
 
 状态包括 queued、running、validated、no_change、incomplete、conflict、failed、committed_export_pending、completed；混合终态可为partial_success。保存与待导出回执同事务提交，导出失败固定60秒退避重试，不重复增版。网页直接读DB，因此可能出现数据库已更新但导出待重试。
+
+`completed` 表示内容已保存及导出，覆盖情况由 `coverage_complete/covered_through/gaps` 单独报告。内容相同的UPDATE按无内容变化处理，部分覆盖仍保留缺口。每轮先恢复已知待结束回执，再按成功水位和具体财报/公告缺口逐家公司完成读取、核验、提交、回查和快照确认。`items` 可仅含一家，其他公司的失败不阻塞其结果。快照和排队回执都是执行中的步骤，保存验收以真实终态及新快照为准。
+
+### 分阶段诊断
+
+| 错误码 | 定位与后续动作 |
+| --- | --- |
+| `invalid_payload` | 入队合同字段、JSON类型、编号或时间有误，核对参数后用新编号提交更正内容。 |
+| `document_validation_failed` | 文档结构、来源时间、指标或引用校验失败，依据安全 `validation_code` 修正文档。 |
+| `document_identity_mismatch` | 文档公司与当前项公司不一致，核对公司及证券身份。 |
+| `document_cutoff_mismatch` | 文档 `as_of` 与顶层材料截止不一致，按真实材料截止统一。 |
+| `research_readiness_regression` | 新版使既有基本面就绪退化，核对 `readiness_reasons` 和 `financial_review_links`，补齐真实事实、财务关联及核心研究。 |
+| `baseline_read_failed` | 旧基线读取失败，核对服务端持久数据及兼容情况。 |
+| `backup_failed` | 保存前备份失败，核对持久目录和备份错误。 |
+| `base_hash_conflict` | 当前版本已变化，读取新快照并重新整理更新。 |
+| `stale_document` | 文档材料截止早于当前基线，核对截止及最新版本。 |
+| `invalid_document` | 追加保存阶段校验失败，按安全诊断核对文档。 |
+| `export_failed` | 数据库已保存，按原编号等待导出重试并核查持久目录。 |
+
+公共快照的 `last_attempt` 仅提供结果、状态、错误码、材料截止、尝试时间、提交/导出标记及安全诊断，不含调用主体、运行编号或请求正文。运行编号和该主体的完整回执仍由 `get_run_status` 按调用身份隔离。诊断只返回受约束的校验码、就绪原因和关联检查结果，不返回原始异常或敏感文档内容。旧回执的 `validation_or_backup_failed` 可能缺少阶段明细，需要结合当时提交文档和只读诊断复核。
+
+待处理项及历史回执可能缺少新诊断或覆盖字段，无历史尝试时 `last_attempt` 可为空。调用方按实际状态和已有字段处理，保存或覆盖结论由处理后的回执及最新快照确认。
 
 ## 可选MCP与OAuth
 
@@ -81,14 +135,14 @@ RESEARCH_MCP_POLICY_FILE=/data/research/oauth/policy.json
 
 提供方需为上述resource颁发access token并提供标准OAuth发现、授权码/PKCE、客户注册及刷新/撤销能力。ChatGPT连接使用其管理页给出的实际redirect URI，不能猜回调地址或把网页会话当OAuth。工具声明分别为只读/写入，写工具权限按真实平台能力授权，不以只读标注或匿名写绕过。
 
-本地离线SDK测试覆盖真实HTTP传输、资源发现、签名令牌、三工具往返、scope/主体/受众/期限校验、撤权/公钥更新与畸形JSON。生产REST快照、提交及回执已通过；Auth0已完成实际账户登录、旋转刷新和生产MCP公开发现/真实JWT只读连接，三公司仍为版本2。操作者确认网页摘要读取成功、云端任务已创建，仅StockWatcher自动执行权限已更新；实际任务配置、首次真实保存及持续无人值守运行仍待验收。
+本地离线SDK测试覆盖真实HTTP传输、资源发现、签名令牌、三工具往返、scope/主体/受众/期限校验、撤权/公钥更新与畸形JSON。Auth0实际账户登录、旋转刷新、生产MCP发现和真实JWT往返已验证，11月11日三家v3真实保存及导出已核验。12月1日修订的保存规则和云端流程须以对应版本离线测试、发布结果、平台正文回读和后续真实回执验收。
 
 网关当前作为受保护独立Compose项目stock-watch-research部署，文件在服务器shared/research-mcp/compose.yaml，与业务镜像同digest；仅回环8001、UID10001、只读根、192MiB限制。它仅装载研究配置，不携带企业微信/模型/门户/REST凭证。既有受限发布流程只管理app/worker，后续业务发布须经可信管理连接同步网关镜像并核验schema/合同兼容，不能假定CI会自动更新这一独立服务。固定部署脚本未因此扩大权限。
 
 ## 检查与排障
 
-先查询run回执，再查询snapshot和网页；不要因网络超时直接换编号重复研究。冲突需重新读取；incomplete需补齐未覆盖来源；committed_export_pending只检查持久目录、导出锁/权限并等待worker重试，不重导版本或恢复全库。
+先查询run回执，再查询snapshot和网页。网络超时先查原编号，同请求重试保持编号和内容一致。冲突后重读基线；`incomplete` 按具体缺口补查；内容已保存但 `coverage_complete=false` 时继续补查原窗口；`committed_export_pending` 核对持久目录、导出锁和权限并等待原任务重试。每家公司分别确认内容、覆盖和导出结果。
 
 导出包含跨进程非阻塞目录锁与一致读快照，逐文件原子替换，索引最后写；保留调用方事务。备份与远程研究均不占数据库写事务。
 
-工程验收必须全离线；真实云端账号连接、生产迁移/新镜像/代理配置与定时任务创建分别登记。生产REST/MCP及网页连接已就绪，操作者已确认网页任务创建完成；不重复创建，不能将该确认或计划中的05:00冒称首次云端研究已执行成功。
+工程测试全离线。生产版本、网关兼容、平台实际保存正文和真实研究执行分别登记。验收需看到该公司真实 `run_id` 的终态、提交和导出标记、新旧版本及哈希，并重读快照确认内容和覆盖水位。源码、测试或提示词修订通过后，继续按这些回执验证实际结果。

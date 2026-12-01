@@ -14,6 +14,80 @@ from .research import ResearchStore, SECTIONS, _validate, _time, _keys
 
 REPORT_PATHS = {'gigadevice':'/stocks/603986.SH', 'alibaba':'/stocks/9988.HK', 'smic':'/stocks/688981.SH'}
 
+_VALIDATION_CODES = {
+    'invalid research fields': 'invalid_research_fields',
+    'unsupported research schema': 'unsupported_research_schema',
+    'future baseline': 'future_baseline',
+    'timestamp required': 'timestamp_required',
+    'invalid timestamp': 'invalid_timestamp',
+    'timezone required': 'timezone_required',
+    'nonempty bounded text required': 'invalid_text',
+    'securities required': 'securities_required',
+    'invalid stable security symbol': 'invalid_security_symbol',
+    'invalid market': 'invalid_market',
+    'invalid currency': 'invalid_currency',
+    'sources must be a list': 'invalid_sources',
+    'public source URL required': 'invalid_source_url',
+    'duplicate evidence ID': 'duplicate_evidence_id',
+    'source time ordering or cutoff violated': 'source_time_ordering',
+    'unknown evidence reference': 'unknown_evidence_reference',
+    'statements must be a list': 'invalid_statements',
+    'invalid statement kind': 'invalid_statement_kind',
+    'facts require evidence': 'fact_evidence_required',
+    'metrics must be a list': 'invalid_metrics',
+    'metrics require integer or exact decimal string': 'metric_requires_exact_number',
+    'invalid decimal metric': 'invalid_decimal_metric',
+    'nonfinite metric': 'nonfinite_metric',
+    'metric evidence required': 'metric_evidence_required',
+    'research tables must be lists': 'invalid_research_tables',
+    'invalid financial review': 'invalid_financial_review',
+    'unsupported prediction capability': 'unsupported_prediction_capability',
+}
+_READINESS_REASONS = {
+    'missing_evidenced_monitor_mapping', 'latest_financial_period_not_reconciled',
+    'missing_evidenced_core_assumption',
+    *('missing_section_statement:' + name for name in SECTIONS),
+    *('unverified_core_section:' + name for name in SECTIONS),
+}
+
+
+def _validation_details(document, *, error=None, readiness=None):
+    details = {}
+    if error is not None:
+        details['validation_code'] = _VALIDATION_CODES.get(str(error), 'invalid_document')
+    if readiness is not None:
+        details['readiness_reasons'] = [reason for reason in readiness['reasons']
+                                       if reason in _READINESS_REASONS]
+    if not isinstance(document, dict):
+        return details
+    review = document.get('financial_review')
+    if not isinstance(review, dict):
+        review = {}
+    sections = document.get('sections')
+    financial = sections.get('financial_quality') if isinstance(sections, dict) else None
+    if not isinstance(financial, dict):
+        financial = {}
+    sources = document.get('sources')
+    sources = sources if isinstance(sources, list) else []
+    facts = financial.get('statements')
+    facts = facts if isinstance(facts, list) else []
+    metrics = financial.get('metrics')
+    metrics = metrics if isinstance(metrics, list) else []
+    source_id, period = review.get('source_id'), review.get('period')
+    def references(item):
+        return (isinstance(item, dict) and isinstance(item.get('evidence_ids'), list)
+                and isinstance(source_id, str) and source_id in item['evidence_ids'])
+    details['financial_review_links'] = {
+        'review_present': bool(review),
+        'latest_available_checked': review.get('latest_available_checked') is True,
+        'source_exists': any(isinstance(source, dict) and source.get('id') == source_id
+                             for source in sources) if isinstance(source_id, str) else False,
+        'fact_references_source': any(references(fact) and fact.get('kind') == 'fact' for fact in facts),
+        'metric_references_source': any(references(metric) for metric in metrics),
+        'metric_matches_period': any(references(metric) and metric.get('period') == period for metric in metrics),
+    }
+    return details
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS research_update_runs (
  principal TEXT NOT NULL, run_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
@@ -103,6 +177,18 @@ class ResearchUpdates:
             self.conn.rollback()
             raise
 
+    def _coverage_anchor(self, company_id, base, water):
+        if water:
+            return water
+        previous = self.conn.execute("""SELECT json_extract(receipt_json,'$.coverage_anchor')
+            FROM research_update_items WHERE company_id=?
+            AND status IN ('completed','committed_export_pending','no_change','incomplete')
+            AND json_type(receipt_json,'$.coverage_anchor')='text'
+            ORDER BY id DESC LIMIT 1""", (company_id,)).fetchone()
+        if previous:
+            return previous[0]
+        return base['as_of'] if base else None
+
     def snapshot(self, company_ids=None, full=False, now=None):
         ids = self.allowed_companies if company_ids is None else company_ids
         if (type(full) is not bool or not isinstance(ids,(list,tuple))
@@ -124,12 +210,35 @@ class ResearchUpdates:
                             gaps=json.loads(check[3]) if check else [])
                 if full:
                     item['document'] = base['document'] if base else None
-                item['window_from'] = item['covered_through'] or item['as_of']
+                item['window_from'] = self._coverage_anchor(cid, base, item['covered_through'])
                 item['lookback_start'] = (_time(item['window_from'])-timedelta(days=7)).isoformat() if item['window_from'] else None
+                attempt = self.conn.execute("""SELECT i.status,i.error_code,r.as_of,r.created_at,
+                    json_extract(i.payload_json,'$.result'),i.receipt_json
+                    FROM research_update_items i JOIN research_update_runs r USING(principal,run_id)
+                    WHERE i.company_id=? ORDER BY i.id DESC LIMIT 1""", (cid,)).fetchone()
+                item['last_attempt'] = None
+                if attempt:
+                    item['last_attempt'] = dict(status=attempt[0],error_code=attempt[1],as_of=attempt[2],
+                                                created_at=attempt[3],result=attempt[4])
+                    receipt = json.loads(attempt[5]) if attempt[5] else {}
+                    for key in ('committed','exported','coverage_complete','validation_code',
+                                'readiness_reasons','financial_review_links'):
+                        if key in receipt:
+                            item['last_attempt'][key] = receipt[key]
                 companies.append(item)
         return dict(contract_version=1, allowed_companies=list(self.allowed_companies), companies=companies,
                     research_standard={'document_schema_version':1,'sections':list(SECTIONS),'prediction_supported':False},
-                    update_contract={'required':['contract_version','run_id','as_of','items'],'results':['UPDATE','NO_CHANGE','INCOMPLETE'],'coverage_required':['from','through','complete','sources','gaps'],'expected_base_hash':'snapshot.hash; null only for absent baseline','document':'required only for UPDATE; full research schema version 1'})
+                    update_contract={
+                        'required':['contract_version','run_id','as_of','items'],
+                        'results':['UPDATE','NO_CHANGE','INCOMPLETE'],
+                        'coverage_required':['from','through','complete','sources','gaps'],
+                        'expected_base_hash':'snapshot.hash; null only for absent baseline',
+                        'document':'required only for UPDATE; full research schema version 1',
+                        'partial_update':'Valid UPDATE documents may be saved with incomplete coverage; gaps and the original coverage anchor persist until complete coverage advances the watermark.',
+                        'source_requirements':'Each document source requires id,url,title,published_at,available_at,ingested_at,locator. Times must be timezone-aware; published_at may be null; published_at<=available_at<=ingested_at<=server time and available_at<=document.as_of.',
+                        'metric_requirements':'Metric values must be integers or exact decimal strings, with period,unit,currency,basis and existing evidence_ids.',
+                        'financial_review_requirements':'To preserve fundamental readiness, financial_review.source_id must exist and be cited by a financial_quality fact and a metric with period equal to financial_review.period; latest_available_checked must be true. Existing fundamental readiness cannot regress.',
+                    })
 
     def submit(self, principal, payload, *, apply_enabled=False, now=None):
         now = _now(now)
@@ -225,28 +334,60 @@ class ResearchUpdates:
         item = json.loads(row[4])
         cid = row[3]
         status, error = None, None
-        try:
-            if item['result'] == 'UPDATE':
+        details, readiness, changed = {}, None, False
+        if item['result'] == 'UPDATE':
+            try:
                 readiness = _validate(item['document'],now)
-                if item['document']['company']['company_id'] != cid or _time(item['document']['as_of']) != _time(row[6]):
-                    raise ValueError()
-            base = self.store.get_baseline(cid)
-            if item['result']=='UPDATE' and base and base['readiness']['fundamental'] and not readiness['fundamental']:
-                raise ValueError()
-            changed = item['result']=='UPDATE' and (not base or semantic_hash(base['document']) != semantic_hash(item['document']))
-            matches = (base['content_hash'] if base else None) == item['expected_base_hash']
-            if changed and matches and not row[7] and apply_enabled and before_apply:
+            except Exception as exc:
+                status, error = 'failed', 'document_validation_failed'
+                details = _validation_details(item['document'], error=exc)
+            if status is None and item['document']['company']['company_id'] != cid:
+                status, error = 'failed', 'document_identity_mismatch'
+            if status is None and _time(item['document']['as_of']) != _time(row[6]):
+                status, error = 'failed', 'document_cutoff_mismatch'
+        base = None
+        if status is None:
+            try:
+                base = self.store.get_baseline(cid)
+                changed = item['result']=='UPDATE' and (not base or semantic_hash(base['document']) != semantic_hash(item['document']))
+            except Exception:
+                status, error = 'failed', 'baseline_read_failed'
+        matches = (base['content_hash'] if base else None) == item['expected_base_hash']
+        stale = False
+        if status is None and item['result']=='UPDATE' and base:
+            stale = _time(item['document']['as_of']) < _time(base['as_of'])
+        if (status is None and matches and item['result']=='UPDATE' and base
+                and base['readiness']['fundamental'] and not readiness['fundamental']):
+            status, error = 'failed', 'research_readiness_regression'
+            details = _validation_details(item['document'], readiness=readiness)
+        if status is None and matches and not stale and changed and not row[7] and apply_enabled and before_apply:
+            try:
                 before_apply(cid)
-        except Exception:
-            status, error = 'failed','validation_or_backup_failed'
+            except Exception:
+                status, error = 'failed', 'backup_failed'
         with self._transaction():
             lease = self.conn.execute('SELECT lease_token,lease_until FROM research_update_items WHERE id=?',(row[0],)).fetchone()
             effective_now = _time(now) + timedelta(seconds=time.monotonic() - started)
             if lease[0] != token or _time(lease[1]) <= effective_now:
                 return True
-            base = self.store.get_baseline(cid)
+            try:
+                base = self.store.get_baseline(cid)
+            except Exception:
+                base = None
+                status, error = 'failed', 'baseline_read_failed'
             old_hash = base['content_hash'] if base else None
-            receipt = dict(old_version=base['version'] if base else None,old_hash=old_hash,new_version=base['version'] if base else None,new_hash=old_hash,committed=False,exported=False)
+            coverage = item['coverage']
+            previous = self.conn.execute('SELECT covered_through FROM research_update_checks WHERE company_id=?',(cid,)).fetchone()
+            water = previous[0] if previous else None
+            anchor = self._coverage_anchor(cid, base, water) or coverage['from']
+            complete = (coverage['complete'] and not coverage['gaps'] and bool(coverage['sources'])
+                        and all(source['status']=='ok' for source in coverage['sources'])
+                        and _time(coverage['from']) <= _time(anchor))
+            gaps = coverage['gaps'] or ([] if complete else ['coverage_incomplete'])
+            receipt = dict(old_version=base['version'] if base else None,old_hash=old_hash,
+                           new_version=base['version'] if base else None,new_hash=old_hash,
+                           committed=False,exported=False,coverage_complete=bool(complete),
+                           coverage_anchor=anchor,covered_through=water,gaps=gaps,**details)
             if status is None:
                 if old_hash != item['expected_base_hash']:
                     status,error = 'conflict','base_hash_conflict'
@@ -257,15 +398,10 @@ class ResearchUpdates:
                 elif row[7] or not apply_enabled:
                     status = 'validated'
                 else:
-                    coverage = item['coverage']
-                    previous = self.conn.execute('SELECT covered_through FROM research_update_checks WHERE company_id=?',(cid,)).fetchone()
-                    water = previous[0] if previous else None
-                    anchor = water or (base['as_of'] if base else None)
-                    complete = coverage['complete'] and not coverage['gaps'] and bool(coverage['sources']) and all(s['status']=='ok' for s in coverage['sources']) and (anchor is None or _time(coverage['from']) <= _time(anchor))
-                    if item['result']=='INCOMPLETE' or not complete:
+                    if item['result']=='INCOMPLETE':
                         status = 'incomplete'
                     else:
-                        status = 'no_change'
+                        status = 'no_change' if complete else 'incomplete'
                         if item['result']=='UPDATE' and (not base or semantic_hash(base['document']) != semantic_hash(item['document'])):
                             try:
                                 old_job = self.conn.execute('SELECT status FROM research_jobs WHERE company_id=?',(cid,)).fetchone()
@@ -277,12 +413,11 @@ class ResearchUpdates:
                             else:
                                 status = 'committed_export_pending'
                                 receipt.update(new_version=base['version'],new_hash=base['content_hash'],committed=True)
-                        if status != 'failed':
+                        if status != 'failed' and complete:
                             if water is None or _time(coverage['through']) > _time(water):
                                 water = coverage['through']
                     if status != 'failed':
                         updated = now if receipt['committed'] else None
-                        gaps = coverage['gaps'] or ([] if complete else ['coverage_incomplete'])
                         self.conn.execute('INSERT INTO research_update_checks VALUES (?,?,?,?,?) ON CONFLICT(company_id) DO UPDATE SET last_checked=excluded.last_checked,last_updated=COALESCE(excluded.last_updated,research_update_checks.last_updated),covered_through=excluded.covered_through,gaps_json=excluded.gaps_json',(cid,now,updated,water,_json(gaps)))
                         receipt['covered_through'] = water
             self.conn.execute('UPDATE research_update_items SET status=?,error_code=?,receipt_json=?,lease_until=? WHERE id=? AND lease_token=?',(status,error,_json(receipt),until if status=='committed_export_pending' else None,row[0],token))

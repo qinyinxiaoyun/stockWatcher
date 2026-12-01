@@ -183,3 +183,267 @@ def test_report_paths_and_snapshot_types(queue):
     for full in (None,1,'true'):
         with pytest.raises(ResearchUpdateError): queue.snapshot(full=full)
     with pytest.raises(ResearchUpdateError): ResearchUpdates(queue.conn,['gigadevice','gigadevice'])
+
+
+@pytest.fixture
+def fundamental_queue(queue):
+    document = copy.deepcopy(queue.store.get_baseline('gigadevice')['document'])
+    source_id = 'synthetic-financial-report'
+    document['sources'] = [dict(id=source_id, url='https://example.com/research',
+        title='Synthetic offline financial report', published_at=OLD,
+        available_at=OLD, ingested_at=OLD, locator='Synthetic fixture')]
+    for name in ('business_model', 'earnings_drivers', 'financial_quality', 'risks'):
+        document['sections'][name]['statements'] = [dict(
+            kind='fact', text='Synthetic evidenced statement', evidence_ids=[source_id])]
+    document['financial_review'] = dict(period='2026H1', source_id=source_id, latest_available_checked=True)
+    document['sections']['financial_quality']['metrics'] = [dict(name='Synthetic revenue',
+        value='100', period='2026H1', unit='元', currency='CNY', basis='Synthetic consolidated data',
+        evidence_ids=[source_id])]
+    document['assumptions'] = [dict(hypothesis='Synthetic hypothesis',
+        support_evidence_ids=[source_id], counter_evidence='Synthetic counter evidence',
+        review_condition='Synthetic review condition')]
+    document['monitor_mappings'] = [dict(event='Synthetic event', business='Synthetic business',
+        metric='Synthetic revenue', transmission='Synthetic mechanism', verify='Synthetic evidence',
+        evidence_ids=[source_id])]
+    record = queue.store.append_baseline(document, OLD)
+    assert record['readiness']['fundamental']
+    return queue
+
+
+def test_partial_update_saves_document_and_preserves_coverage_anchor(queue):
+    original = queue.store.get_baseline('gigadevice')
+    p = payload(queue)
+    p['items'][0]['coverage'].update(complete=False, gaps=['Official source link remains unverified'])
+    backups = []
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=backups.append, exporter=lambda cid: None)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'completed' and result['committed'] and result['exported']
+    assert result['coverage_complete'] is False
+    assert result['coverage_anchor'] == OLD and result['covered_through'] is None
+    assert result['gaps'] == ['Official source link remains unverified']
+    assert result['new_version'] == original['version'] + 1
+    assert backups == ['gigadevice']
+    snapshot = queue.snapshot(['gigadevice'])['companies'][0]
+    assert snapshot['as_of'] == NOW
+    assert snapshot['window_from'] == OLD and snapshot['covered_through'] is None
+    assert snapshot['gaps'] == result['gaps']
+
+
+def test_consecutive_partial_updates_keep_original_window_until_full_no_change(queue):
+    p = payload(queue, 'partial1')
+    p['items'][0]['coverage'].update(complete=False, gaps=['First missing source'])
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, exporter=lambda cid: None)
+
+    later = '2026-11-06T10:00:00Z'
+    second = payload(queue, 'partial2')
+    second['as_of'] = later
+    second['items'][0]['document']['as_of'] = later
+    second['items'][0]['document']['sections']['risks']['statements'][0]['text'] = 'Second new risk'
+    second['items'][0]['coverage'].update({'from': NOW, 'through': later, 'complete': False,
+                                         'gaps': ['Original coverage is still incomplete']})
+    queue.submit('svc', second, now=later, apply_enabled=True)
+    queue.process_one(now=later, apply_enabled=True, exporter=lambda cid: None)
+    result = queue.get_status('svc', 'partial2')['items'][0]
+    assert result['status'] == 'completed' and result['committed']
+    assert result['coverage_anchor'] == OLD and result['covered_through'] is None
+    assert queue.snapshot(['gigadevice'])['companies'][0]['window_from'] == OLD
+
+    short = payload(queue, 'short-review', 'NO_CHANGE')
+    short['as_of'] = later
+    short['items'][0]['coverage'].update({'from': NOW, 'through': later})
+    queue.submit('svc', short, now=later, apply_enabled=True)
+    queue.process_one(now=later, apply_enabled=True)
+    assert queue.get_status('svc', 'short-review')['items'][0]['status'] == 'incomplete'
+    assert queue.snapshot(['gigadevice'])['companies'][0]['window_from'] == OLD
+
+    full = payload(queue, 'full-review', 'NO_CHANGE')
+    full['as_of'] = later
+    full['items'][0]['coverage']['through'] = later
+    count = len(queue.store.list_baselines())
+    queue.submit('svc', full, now=later, apply_enabled=True)
+    queue.process_one(now=later, apply_enabled=True)
+    complete = queue.get_status('svc', 'full-review')['items'][0]
+    assert complete['status'] == 'no_change' and complete['coverage_complete']
+    assert complete['covered_through'] == later
+    assert len(queue.store.list_baselines()) == count
+    snapshot = queue.snapshot(['gigadevice'])['companies'][0]
+    assert snapshot['window_from'] == later and snapshot['gaps'] == []
+
+
+def test_partial_update_keeps_existing_successful_watermark(queue):
+    queue.submit('svc', payload(queue, 'checked', 'NO_CHANGE'), now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True)
+    later = '2026-11-06T10:00:00Z'
+    p = payload(queue, 'partial')
+    p['as_of'] = later
+    p['items'][0]['document']['as_of'] = later
+    p['items'][0]['coverage'].update({'from': NOW, 'through': later, 'complete': False,
+                                    'gaps': ['A filing is unavailable']})
+    queue.submit('svc', p, now=later, apply_enabled=True)
+    queue.process_one(now=later, apply_enabled=True, exporter=lambda cid: None)
+    result = queue.get_status('svc', 'partial')['items'][0]
+    assert result['committed'] and result['covered_through'] == NOW
+    assert queue.snapshot(['gigadevice'])['companies'][0]['window_from'] == NOW
+
+
+def test_partial_export_retry_preserves_window_and_does_not_append_again(queue):
+    p = payload(queue)
+    p['items'][0]['coverage'].update(complete=False, gaps=['Source review pending'])
+    def failed_export(cid):
+        raise OSError('Synthetic private filesystem detail')
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, exporter=failed_export)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'committed_export_pending' and result['committed']
+    assert result['coverage_complete'] is False and result['exported'] is False
+    assert queue.snapshot(['gigadevice'])['companies'][0]['window_from'] == OLD
+    count = len(queue.store.list_baselines())
+    queue.process_one(now='2026-11-05T10:01:01Z', apply_enabled=True, exporter=lambda cid: None)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'completed' and result['exported']
+    assert len(queue.store.list_baselines()) == count
+    assert queue.snapshot(['gigadevice'])['companies'][0]['window_from'] == OLD
+
+
+def test_partial_conflict_and_stale_update_skip_backup_and_preserve_window(queue):
+    backups = []
+    p = payload(queue, 'conflict')
+    p['items'][0]['expected_base_hash'] = 'a' * 64
+    p['items'][0]['coverage'].update(complete=False, gaps=['Source pending'])
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=backups.append)
+    assert queue.get_status('svc', 'conflict')['items'][0]['status'] == 'conflict'
+
+    stale = payload(queue, 'stale')
+    cutoff = '2026-11-03T10:00:00Z'
+    stale['as_of'] = cutoff
+    stale['items'][0]['document']['as_of'] = cutoff
+    stale['items'][0]['coverage'].update({'from': cutoff, 'through': cutoff})
+    queue.submit('svc', stale, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=backups.append)
+    assert queue.get_status('svc', 'stale')['items'][0]['error_code'] == 'stale_document'
+    assert backups == [] and len(queue.store.list_baselines()) == 1
+    snapshot = queue.snapshot(['gigadevice'])['companies'][0]
+    assert snapshot['window_from'] == OLD and snapshot['covered_through'] is None
+
+
+def test_incomplete_result_records_gaps_without_saving_content(queue):
+    p = payload(queue, result='INCOMPLETE')
+    p['items'][0]['coverage'].update(complete=False, sources=[], gaps=['Missing official document'])
+    backups = []
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=backups.append)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'incomplete' and result['committed'] is False
+    assert result['coverage_complete'] is False and result['covered_through'] is None
+    assert backups == [] and len(queue.store.list_baselines()) == 1
+    assert queue.snapshot(['gigadevice'])['companies'][0]['gaps'] == ['Missing official document']
+
+
+@pytest.mark.parametrize('mutation,code', [
+    ('extra_field', 'document_validation_failed'),
+    ('identity', 'document_identity_mismatch'),
+    ('cutoff', 'document_cutoff_mismatch'),
+    ('float_metric', 'document_validation_failed'),
+])
+def test_document_failures_have_safe_stage_codes(queue, mutation, code):
+    p = payload(queue)
+    document = p['items'][0]['document']
+    if mutation == 'extra_field':
+        document['private_material'] = 'sensitive-detail-must-not-leak'
+    elif mutation == 'identity':
+        document['company']['company_id'] = 'alibaba'
+    elif mutation == 'cutoff':
+        document['as_of'] = OLD
+    else:
+        document['sections']['financial_quality']['metrics'] = [dict(name='Synthetic metric', value=1.25,
+            period='2026H1', unit='元', currency='CNY', basis='Synthetic data', evidence_ids=[])]
+    backups = []
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=backups.append)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'failed' and result['error_code'] == code
+    if mutation == 'extra_field':
+        assert result['validation_code'] == 'invalid_research_fields'
+    if mutation == 'float_metric':
+        assert result['validation_code'] == 'metric_requires_exact_number'
+    assert 'sensitive-detail' not in str(result)
+    assert backups == [] and len(queue.store.list_baselines()) == 1
+
+
+@pytest.mark.parametrize('broken_link', ['fact', 'metric_period', 'checked'])
+def test_partial_update_cannot_break_verified_financial_review(fundamental_queue, broken_link):
+    queue = fundamental_queue
+    p = payload(queue)
+    p['items'][0]['coverage'].update(complete=False, gaps=['Unverified new report'])
+    document = p['items'][0]['document']
+    if broken_link == 'fact':
+        document['sources'].append(dict(id='synthetic-new-report', url='https://example.com/new-report',
+            title='Synthetic new report', published_at=NOW, available_at=NOW,
+            ingested_at=NOW, locator='Synthetic fixture'))
+        document['financial_review'].update(source_id='synthetic-new-report', period='2026Q3')
+        document['sections']['financial_quality']['metrics'].append(dict(name='Synthetic new revenue',
+            value='150', period='2026Q3', unit='元', currency='CNY', basis='Synthetic data',
+            evidence_ids=['synthetic-new-report']))
+    elif broken_link == 'metric_period':
+        document['financial_review']['period'] = '2026Q3'
+    else:
+        document['financial_review']['latest_available_checked'] = False
+    count = len(queue.store.list_baselines())
+    backups = []
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=backups.append)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'failed' and result['error_code'] == 'research_readiness_regression'
+    assert 'latest_financial_period_not_reconciled' in result['readiness_reasons']
+    links = result['financial_review_links']
+    assert links['review_present'] and links['source_exists'] and links['metric_references_source']
+    assert links[{'fact': 'fact_references_source', 'metric_period': 'metric_matches_period',
+                  'checked': 'latest_available_checked'}[broken_link]] is False
+    assert backups == [] and len(queue.store.list_baselines()) == count
+
+
+def test_partial_update_preserving_verified_financial_links_is_saved(fundamental_queue):
+    queue = fundamental_queue
+    p = payload(queue)
+    p['items'][0]['coverage'].update(complete=False, gaps=['New official document link pending'])
+    p['items'][0]['document']['sections']['risks']['statements'].append(dict(
+        kind='unknown', text='The new report has not been independently verified', evidence_ids=[]))
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, exporter=lambda cid: None)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'completed' and result['committed'] and result['coverage_complete'] is False
+    assert queue.store.get_baseline('gigadevice')['readiness']['fundamental']
+
+
+def test_backup_failure_is_distinct_and_snapshot_attempt_is_private(queue):
+    p = payload(queue, 'private-run')
+    p['items'][0]['summary'] = 'private-research-description'
+    def failed_backup(cid):
+        raise OSError('sensitive-credential-or-filesystem-detail')
+    queue.submit('private-principal', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=failed_backup)
+    result = queue.get_status('private-principal', 'private-run')['items'][0]
+    assert result['status'] == 'failed' and result['error_code'] == 'backup_failed'
+    attempt = queue.snapshot(['gigadevice'])['companies'][0]['last_attempt']
+    assert attempt['status'] == 'failed' and attempt['error_code'] == 'backup_failed'
+    assert attempt['as_of'] == NOW and attempt['result'] == 'UPDATE'
+    assert attempt['committed'] is False
+    assert not any(text in str(attempt) for text in (
+        'private-run', 'private-principal', 'private-research-description', 'sensitive-credential'))
+    with pytest.raises(ResearchUpdateError) as error:
+        queue.get_status('other-principal', 'private-run')
+    assert error.value.status == 404
+
+
+def test_unexpected_baseline_read_failure_has_a_safe_code(queue, monkeypatch):
+    queue.submit('svc', payload(queue), now=NOW, apply_enabled=True)
+    def failed_read(cid):
+        raise ValueError('sensitive-database-detail')
+    monkeypatch.setattr(queue.store, 'get_baseline', failed_read)
+    queue.process_one(now=NOW, apply_enabled=True)
+    result = queue.get_status('svc', 'r1')['items'][0]
+    assert result['status'] == 'failed' and result['error_code'] == 'baseline_read_failed'
+    assert 'sensitive-database' not in str(result)

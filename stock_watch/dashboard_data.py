@@ -70,7 +70,7 @@ def _research(conn, symbol, version=None):
         task = conn.execute('SELECT status,receipt_json FROM research_update_items WHERE company_id=? ORDER BY id DESC LIMIT 1', (company,)).fetchone()
         if task:
             receipt = json.loads(task[1]) if task[1] else {}
-            current_update.update(task_status=task[0], export_status='exported' if receipt.get('exported') else
+            current_update.update(task_status=task[0], coverage_complete=receipt.get('coverage_complete'), export_status='exported' if receipt.get('exported') else
                                   'pending' if task[0] == 'committed_export_pending' else 'not_required')
     result['current_update'] = current_update
     if selected:
