@@ -159,7 +159,7 @@ def test_schema_five_upgrade_keeps_history_and_configuration(tmp_path):
     config=tuple(conn.execute('SELECT * FROM config_state').fetchone())
     history=tuple(conn.execute('SELECT * FROM research_baselines').fetchone())
     init_db(conn)
-    assert conn.execute('PRAGMA user_version').fetchone()[0]==6
+    assert conn.execute('PRAGMA user_version').fetchone()[0]==7
     assert tuple(conn.execute('SELECT * FROM config_state').fetchone())==config
     assert tuple(conn.execute('SELECT * FROM research_baselines').fetchone())==history
     assert conn.execute('SELECT COUNT(*) FROM research_update_items').fetchone()[0]==0

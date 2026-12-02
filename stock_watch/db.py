@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class SchemaVersionError(RuntimeError):
@@ -89,7 +89,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             f"database schema {current} is newer than supported schema {SCHEMA_VERSION}"
         )
     from .subscription_monitor import SCHEMA_SQL as subscription_schema_sql
-    from .quality import QUALITY_SCHEMA_SQL
+    from .quality import QUALITY_SCHEMA_SQL, migrate_observation_contents
     from .model_usage import SCHEMA_SQL as model_usage_schema_sql
     from .notifications import SCHEMA_SQL as notifications_schema_sql
     from .analysis_jobs import SCHEMA_SQL as analysis_jobs_schema_sql
@@ -319,6 +319,7 @@ def init_db(conn: sqlite3.Connection) -> None:
 
     conn.execute("BEGIN IMMEDIATE")
     try:
+        migrate_observation_contents(conn)
         _add_column(conn, "config_state", "push_levels_json TEXT NOT NULL DEFAULT '[\"重大\",\"重要\"]'")
         _add_column(conn, "stocks", "market TEXT NOT NULL DEFAULT ''")
         _add_column(conn, "stocks", "code TEXT NOT NULL DEFAULT ''")

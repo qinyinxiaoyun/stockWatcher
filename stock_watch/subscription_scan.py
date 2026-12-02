@@ -16,7 +16,7 @@ from .news import EastmoneyNewsClient, NewsTarget, parse_published_at
 from .notifications import (enqueue_candidate, flush_notifications, seed_sent,
                             should_notify_event, record_delivery_acceptance)
 from .events import register_event
-from .quality import (QUALITY_RULE_VERSION, QualityStore, canonicalize_article,
+from .quality import (QUALITY_RULE_VERSION, QualityStore, canonicalize_article, prune_observations,
                       canonical_identity, classify_article, event_identity, freshness, revision_key)
 from .query_policy import select_queries
 from .scheduler import SHANGHAI, as_shanghai, slot_for_time
@@ -834,12 +834,12 @@ def run_subscription_scan(service, *, now=None, force=False, dry_run=False, slot
                 cutoff = _iso(current - timedelta(days=15))
                 for table, column in (("member_evaluations", "evaluated_at"), ("subscription_articles", "published_at"),
                                       ("subscription_analysis", "created_at"), ("member_legacy_seen", "seen_at")):
-                    conn.execute(f"DELETE FROM {table} WHERE {column}<?", (cutoff,))
-                conn.execute("DELETE FROM monitor_state WHERE key LIKE 'analysis-context-v1:%' AND updated_at<?", (cutoff,))
+                    conn.execute(f"DELETE FROM {table} WHERE julianday({column})<julianday(?)", (cutoff,))
+                conn.execute("DELETE FROM monitor_state WHERE key LIKE 'analysis-context-v1:%' AND julianday(updated_at)<julianday(?)", (cutoff,))
                 history = _iso(current - timedelta(days=30))
-                conn.execute("DELETE FROM quality_policy_audit WHERE created_at<?", (history,))
-                conn.execute("DELETE FROM quality_article_observations WHERE observed_at<?", (history,))
-                conn.execute("DELETE FROM quality_decisions WHERE decided_at<?", (history,))
+                conn.execute("DELETE FROM quality_policy_audit WHERE julianday(created_at)<julianday(?)", (history,))
+                prune_observations(conn, history)
+                conn.execute("DELETE FROM quality_decisions WHERE julianday(decided_at)<julianday(?)", (history,))
             transaction(prune)
             status = "partial" if errors else "succeeded"
             service._finish(slot, checkpoint(), status, "; ".join(errors))

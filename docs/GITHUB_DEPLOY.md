@@ -32,6 +32,8 @@ GHCR 登录使用工作流短期 `GITHUB_TOKEN`，不要求另存长期 PAT。�
 
 服务器受控入口 `deploy/github-gate.py` 与固定的 Compose/部署脚本由助手通过已有可信管理连接安装到 `/srv/stock-watch/deploy-tools/`，必须为root所有且组/其他用户不可写。GitHub密钥无法更改这些部署工具，也不能运行SSH shell、SCP、SFTP或端口转发；工具更新须经管理连接重新审核安装。镜像中的业务代码仍以UID10001运行。
 
+发布前通过临时worker容器创建全库备份，与研究更新共用 `shared/data/backups/latest.json` 权威指针及同一跨进程锁；新副本完整性、gzip回读SHA与落盘通过后才替换指针并回收上一份受管备份，正常完成后全局仅一份压缩备份。指针包含schema、构建SHA、时间及双重内容摘要，不靠文件mtime选择；恢复前先校验指针中的压缩SHA，解压到独立文件并核SQLite SHA与完整性。旧的时间戳raw/gzip不自动凭名称清掉，首次切换按已验证清单归并；任意显式手工备份路径也不受自动删除。失败后可能保留多个恢复点，下一次同锁成功创建新副本才清理受管残留。
+
 首次部署保持 `MONITOR_ENABLED=false`。该开关不会禁止 worker 消费已有管理任务和 outbox。脚本在停止服务之前检查队列；默认发现待处理任务便拒绝本次发布，旧服务继续运行，待队列正常处理后可重试失败的部署任务。GitHub受限入口不能提供队列豁免；确需让新版本消费已有队列时，仍须经可信管理连接单独审核该次手动执行的 `WORKER_QUEUE_APPROVED=true`。
 
 已有受信镜像发布记录时，停前还须确认旧 app/worker 都在运行、健康、镜像及版本一致，且数据库存在；原本停止/不健康的服务不会被发布脚本擅自启动。没有发布记录却存在该项目容器时拒绝自动接管，交由可信管理连接处理。首次没有容器、没有数据库的空部署仍可初始化。
@@ -53,6 +55,14 @@ schema 变化（包括已提交 DDL 但版本号尚未更新）或无法证实�
 工具只替换待测脚本的固定根目录和 Compose 项目名，其余分支保持原样；使用随机 `stock-watch-recovery-*` 项目、临时数据库和无生产凭证的环境。容器禁网、不开端口，app/worker 命令替换为本地就绪/心跳 fixture，初始化仍使用真实镜像代码。覆盖停前队列拒绝、候选就绪失败回退、停止时新入队、原 worker 已停止、成功发布保留数据共五项。结束清理自身测试容器和临时业务文件，仅保留非敏感 `summary.json`；不构建镜像、不覆盖正式库、不向生产服务注入故障。部署脚本会拉取给定镜像，因此 Docker/GHCR 控制面并非完全离线；业务 fixture 没有网络访问。
 
 ## 当前验收边界
+
+### 主机存储保留
+
+发布与研究更新共用 `DATA_DIR/backups/latest.json` 指向的唯一压缩SQLite恢复点；新快照完成完整性、解压SHA及落盘验证后才轮换旧受管文件。显式指定其他路径的人工导出不属于自动回收范围。首次旧策略备份与演练数据库需按核验清单归并；不扫描或删除未知文件、`legacy/` 与原始ZIP。
+
+系统journal由 `/etc/systemd/journald.conf.d/stockwatcher-storage.conf` 设置 `SystemMaxUse=512M`、`SystemMaxFileSize=32M`、`MaxRetentionSec=14day`。这是journal限制，不包含其他服务独立写入的文本日志；容器继续使用原有5MiB×3轮转。
+
+VSCode远程服务端缓存由 `deploy/maintenance/` 的脚本和systemd service/timer维护，每5分钟检查一次，正常仅保留native LRU当前版。维护仅限 `/root/.vscode-server/cli/servers`，不改变CLI、用户settings或extensions；旧版仍有进程引用、缓存下载中或元数据变化时暂缓。清理通过持久退休清单及原子隔离目录支持中断恢复，不写native LRU。本定时器仅维护编辑器缓存，不参与股票新闻调度；新闻与研究后台入口仍为唯一worker，不增加宿主cron。
 
 2026-10-22已实际跑通GitHub测试、双架构镜像构建和受限SSH自动部署；公网版本、app/worker健康、监控关闭、数据库与升级前备份完整性均已核对。Windows上传的SSH凭证统一使用LF，工作流也会清除CR，避免密钥解析失败。具体提交、工作流和未完成项见进度文档。
 

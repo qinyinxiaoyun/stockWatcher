@@ -20,6 +20,39 @@ from .news import NewsArticle, NewsTarget, SHANGHAI, _clean_text, parse_publishe
 from .events import EVENT_SCHEMA_SQL, anchored_identity, factual_revision_tokens
 
 QUALITY_RULE_VERSION = "2"
+OBSERVATION_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS quality_article_contents (
+    id INTEGER PRIMARY KEY,
+    content_hash TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quality_observation_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canonical_id TEXT NOT NULL REFERENCES quality_articles(canonical_id),
+    revision_key TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    source_published_at TEXT,
+    raw_key TEXT NOT NULL,
+    raw_id TEXT,
+    url TEXT NOT NULL,
+    content_id INTEGER NOT NULL REFERENCES quality_article_contents(id),
+    source TEXT NOT NULL,
+    time_status TEXT NOT NULL,
+    rule_version TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_quality_observation_records_article
+    ON quality_observation_records(canonical_id,id);
+CREATE INDEX IF NOT EXISTS ix_quality_observation_records_content
+    ON quality_observation_records(content_id);
+CREATE INDEX IF NOT EXISTS ix_quality_observation_records_time
+    ON quality_observation_records(julianday(observed_at));
+"""
+OBSERVATION_VIEW_SQL = """CREATE VIEW IF NOT EXISTS quality_article_observations AS
+    SELECT r.id,r.canonical_id,r.revision_key,r.observed_at,r.source_published_at,
+           r.raw_key,r.raw_id,r.url,c.title,c.summary,r.source,r.time_status,r.rule_version
+    FROM quality_observation_records r JOIN quality_article_contents c ON c.id=r.content_id"""
+
 QUALITY_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS quality_articles (
     canonical_id TEXT PRIMARY KEY,
@@ -30,23 +63,6 @@ CREATE TABLE IF NOT EXISTS quality_articles (
     time_status TEXT NOT NULL DEFAULT 'trusted',
     target_keys_json TEXT NOT NULL DEFAULT '[]'
 );
-CREATE TABLE IF NOT EXISTS quality_article_observations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    canonical_id TEXT NOT NULL REFERENCES quality_articles(canonical_id),
-    revision_key TEXT NOT NULL,
-    observed_at TEXT NOT NULL,
-    source_published_at TEXT,
-    raw_key TEXT NOT NULL,
-    raw_id TEXT,
-    url TEXT NOT NULL,
-    title TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    source TEXT NOT NULL,
-    time_status TEXT NOT NULL,
-    rule_version TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_quality_observations_article
-    ON quality_article_observations(canonical_id,id);
 CREATE TABLE IF NOT EXISTS quality_article_revisions (
     canonical_id TEXT NOT NULL REFERENCES quality_articles(canonical_id),
     revision_key TEXT NOT NULL,
@@ -82,7 +98,69 @@ CREATE TABLE IF NOT EXISTS quality_decisions (
     expires_at TEXT,
     decided_at TEXT NOT NULL
 );
-""" + EVENT_SCHEMA_SQL
+""" + OBSERVATION_SCHEMA_SQL + OBSERVATION_VIEW_SQL + ";\n" + EVENT_SCHEMA_SQL
+
+
+def _observation_content_hash(title: str, summary: str) -> str:
+    payload = json.dumps([title, summary], ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+
+def _store_observation_content(conn: sqlite3.Connection, title: str, summary: str) -> int:
+    digest = _observation_content_hash(title, summary)
+    conn.execute('INSERT OR IGNORE INTO quality_article_contents(content_hash,title,summary) VALUES(?,?,?)',
+                 (digest, title, summary))
+    row = conn.execute('SELECT id,title,summary FROM quality_article_contents WHERE content_hash=?', (digest,)).fetchone()
+    if row[1] != title or row[2] != summary:
+        # Fail closed rather than silently attaching a distinct original to a
+        # colliding digest. External source text is never included in errors.
+        raise ValueError('observation content hash collision')
+    return int(row[0])
+
+
+def migrate_observation_contents(conn: sqlite3.Connection) -> None:
+    """Normalize schema-6 originals in the caller's atomic schema migration.
+
+    Page through the old table so a small production container never loads all
+    historical text. IDs, original timestamps and every observation survive;
+    only byte-identical title/summary pairs share storage. A rollback leaves
+    the old table available, and a completed migration is an O(1) no-op.
+    """
+    kind = conn.execute("SELECT type FROM sqlite_master WHERE name='quality_article_observations'").fetchone()
+    if kind is None or kind[0] == 'view':
+        return
+    if not conn.in_transaction:
+        raise RuntimeError('observation migration requires an atomic transaction')
+    assert kind[0] == 'table'
+    sequence = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='quality_article_observations'").fetchone()
+    last = -1
+    while True:
+        rows = conn.execute('SELECT * FROM quality_article_observations WHERE id>? ORDER BY id LIMIT 128', (last,)).fetchall()
+        if not rows:
+            break
+        for row in rows:
+            content_id = _store_observation_content(conn, row['title'], row['summary'])
+            conn.execute('''INSERT INTO quality_observation_records(id,canonical_id,revision_key,observed_at,
+                source_published_at,raw_key,raw_id,url,content_id,source,time_status,rule_version)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (row['id'],row['canonical_id'],row['revision_key'],row['observed_at'],row['source_published_at'],
+                 row['raw_key'],row['raw_id'],row['url'],content_id,row['source'],row['time_status'],row['rule_version']))
+        last = rows[-1]['id']
+    if sequence is not None:
+        current = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='quality_observation_records'").fetchone()
+        if current is None:
+            conn.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('quality_observation_records',?)", (sequence[0],))
+        elif current[0] < sequence[0]:
+            conn.execute("UPDATE sqlite_sequence SET seq=? WHERE name='quality_observation_records'", (sequence[0],))
+    conn.execute('DROP TABLE quality_article_observations')
+    conn.execute(OBSERVATION_VIEW_SQL)
+
+
+def prune_observations(conn: sqlite3.Connection, cutoff: str) -> None:
+    """Expire observations by actual instants, then release unreferenced text."""
+    conn.execute('DELETE FROM quality_observation_records WHERE julianday(observed_at)<julianday(?)', (cutoff,))
+    conn.execute('''DELETE FROM quality_article_contents WHERE NOT EXISTS
+        (SELECT 1 FROM quality_observation_records r WHERE r.content_id=quality_article_contents.id)''')
 
 
 def _hash(*parts: str) -> str:
@@ -411,10 +489,10 @@ class QualityStore:
             observations = self.conn.execute(
                 "SELECT title,summary FROM quality_article_observations WHERE canonical_id=? AND revision_key=? ORDER BY id DESC",
                 (identity, existing["revision_key"]),
-            ).fetchall()
-            if not observations:
+            )
+            prior = max(observations, key=lambda row: (bool(_update_evidence(row["summary"])), len(row["summary"])), default=None)
+            if prior is None:
                 return article, False
-            prior = max(observations, key=lambda row: (bool(_update_evidence(row["summary"])), len(row["summary"])))
         incoming_revision = revision_key(article)
         body_evidence = self._body_evidence(identity, prior['title'], prior['summary'], now)
         old_article = replace(article, title=prior["title"], summary=prior["summary"],
@@ -542,10 +620,11 @@ class QualityStore:
                 last_seen_at=excluded.last_seen_at,source_published_at=excluded.source_published_at,time_status=excluded.time_status,
                 target_keys_json=excluded.target_keys_json""",
                 (identity, stored_revision, first_seen, observed, stored_source_date, stored_status, json.dumps(sorted(target_keys))))
-            self.conn.execute("""INSERT INTO quality_article_observations(canonical_id,revision_key,observed_at,source_published_at,
-                raw_key,raw_id,url,title,summary,source,time_status,rule_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            content_id = _store_observation_content(self.conn, raw.title, raw.summary)
+            self.conn.execute("""INSERT INTO quality_observation_records(canonical_id,revision_key,observed_at,source_published_at,
+                raw_key,raw_id,url,content_id,source,time_status,rule_version) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                 (identity, revision, observed, _iso(raw.source_published_at or raw.published_at) if raw.time_status != "unknown" else None,
-                 raw.key, raw.raw_id, raw.url, raw.title, raw.summary, raw.source, raw.time_status, QUALITY_RULE_VERSION))
+                 raw.key, raw.raw_id, raw.url, content_id, raw.source, raw.time_status, QUALITY_RULE_VERSION))
             if not untrusted_revision:
                 self.conn.execute("""INSERT INTO quality_article_revisions(canonical_id,revision_key,title,summary,update_evidence,accepted_at)
                     VALUES(?,?,?,?,?,?) ON CONFLICT(canonical_id,revision_key) DO UPDATE SET

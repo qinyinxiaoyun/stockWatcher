@@ -244,19 +244,13 @@ stopped=true
 "${compose[@]}" stop worker app >/dev/null 2>&1
 stage=backup
 if [[ -s "$data/stock-watch.db" ]]; then
-    backup_schema=$("${compose[@]}" run --rm --no-deps -T app python - <<'PY'
-import datetime, hashlib, json, pathlib, sqlite3
+    backup_schema=$("${compose[@]}" run --rm --no-deps -T worker python - <<'PY'
+import hashlib, json, sqlite3
+from stock_watch.backups import latest_database_backup
 with sqlite3.connect("file:/data/stock-watch.db?mode=ro", uri=True) as source:
     schema = source.execute("PRAGMA user_version").fetchone()[0]
     structure = source.execute("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name,tbl_name").fetchall()
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    path = pathlib.Path("/data/backups") / ("pre-image-" + stamp + ".db")
-    with path.open("xb"):
-        pass
-    with sqlite3.connect(path) as target:
-        source.backup(target)
-        if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise RuntimeError("backup integrity check failed")
+    latest_database_backup(source, "/data")
 print(str(schema) + ":" + hashlib.sha256(json.dumps(structure, separators=(",", ":")).encode()).hexdigest())
 PY
     )

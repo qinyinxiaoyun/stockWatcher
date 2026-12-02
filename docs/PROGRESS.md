@@ -805,3 +805,14 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 源码analyzer.py261/355、subscription_scan.py162/576与research_context.py89确认，新模型分析输入是当前新闻（summary最多8000字符）、相关研究摘录（上限16KB）及同事件事实变化，不会把全部历史文章拼到prompt。历史正文/规范修订可用于确认更正与避免旧摘录覆盖新事实；最近24小时候选池补处理预算延迟/失败/其他成员或目标，15天分析缓存节省重复token，事件事实和notification_acceptances防重复投递。不能把“某次已分析”视为所有消费者已完成。
 - 最大observations表主要是每次抓取重复保存标题与summary，运行时仅quality.py412在旧库缺少quality_article_revisions代表时回退读取；quality_decisions在业务代码中无后续SELECT，只追加与30天删除。这两类可以在补齐代表、保护待处理及修订证据后，按正文哈希共用内容/聚合次数/保留状态变化，大幅缩减。4493个article/revision组合不等于4493份逐字相同原文，不能据此承诺删除97%。建议完整抓取明细只短期保留、保留唯一正文/有效修订、现0.5MiB分析缓存及精简事件/发送指纹、0.78MiB研究历史；具体保留窗口与迁移尚未实施。
 - 同时查阅Microsoft Remote SSH官方说明、systemd journald/journalctl官方手册及Linux/util-linux/RedHat Swap文档，确认远程端安装机制、按容量/时间限日志、只回收已归档日志、Swap重建/缩减原理；不以新版本文档默认替换已核systemd245的实际服务器配置。本轮仅解释和方案边界，不变更生产数据/服务，不重复业务pytest；原有未提交笔记保留。
+
+## 2026-12-02 四项存储策略实施
+
+- 操作者明确要求数据库备份全局仅最近一份、相同新闻不再每轮复制全文、系统journal512M/14天、VSCode只留当前版；随后要求完成后优化股票概览HTML并授权项目内继续修改。按顺序先完成存储实施及验证，页面工作另记后续阶段；保留既有本地未提交诊断笔记，不擅动Swap、Rust或其他服务用途。
+- 通用backups模块以同一跨进程锁、唯一managed archive与原子latest.json指针，统一部署及研究更新的恢复点。SQLite一致快照/integrity、gzip回读SHA、文件与目录fsync完成后才退休旧受管文件；指针中断与受管孤儿可恢复，未知legacy路径不自动扫删。发布使用临时worker容器，不在app中执行后台备份；首次历史副本由已冻结40个具体SQLite路径清单归并，实际删除待正式迁移及新恢复点验收后执行。
+- schema7将观察元数据与逐字title/summary正文分离，新增quality_article_contents/quality_observation_records，原quality_article_observations为保留13列的只读兼容视图。按128行分页迁移，原观察ID、sqlite_sequence高水位、来源、时间与正文/更正全部保留；真实不同摘录不按revision粗并。新增哈希碰撞保护、迁移失败回滚/重入、旧代表回退及孤立内容GC测试。15/30天清理统一按实际时刻比较，修复+08/UTC文本偏差，不删除研究或发送账本。
+- 实际只读 `tmp/deploy-current.py baseline` 捕获schema6/80d76cc、原配置/成员/环境/研究/结构保护指纹，研究/投递/管理/候选队列均空。实际 `tmp/verify-storage-data.py capture` 流式记录59张原表和170612条新闻完整字段SHA，仅规范化schema标记、排除worker心跳，未输出敏感行。后续正式库将逐项复核，而非只验行数。
+- 实际 `tmp/storage-release-ops.py rehearse 80d76cc...` 在当前生产镜像运行时挂载候选代码、禁网/只读根/UID10001/192MiB容器，以临时生产克隆演练schema6→7、重入、VACUUM及新备份恢复。170612条观察原字段SHA一致、唯一正文4505份、所有其他表SHA不变、FK/integrity通过；迁移后634519552字节整理至171851776字节，gzip42963266字节，恢复后全表SHA同；耗时77.035秒、RSS峰35820KiB，临时克隆finally清理。新备份API不新增远程依赖。
+- journal已实际 `tmp/host-storage-maintenance.py apply-journal`：原子安装唯一受限dropin，核有效512M/32M/14day，restart/rotate/vacuum后service active；占用2458001408→503349248字节，释放1954652160字节。VSCode在活跃CLI同commit源码确认native KEEP_LRU固定5且无可设为1的选项，因此新增独立缓存维护unit/timer，保持唯一股票worker与原监控权限。保留native LRU首个有效server1.148.0/661626…及launcher；4个旧版无活动引用，预计释放2809344000字节。持久退休清单/隔离目录覆盖半删与重启恢复，同commit新旧路径引用单独辨识，设置/extensions不动；正式安装清理尚待Linux测试通过。
+- 已受控 `tmp/storage-release-ops.py install-script 80d76cc...` 更新root-owned固定部署脚本，旧SHA256928f1fc…→abfc0d3…，仅备份分支改用共用模块/worker，权限与部署gate授权保持。原研究备份/迁移备份目录尚未删，原有效基线保持。独立只读审查覆盖备份原子性、schema7语义及VSCode中断恢复；阶段验证结果和正式发布回执待下段补齐。
+- 实际最终完整 `.venv/Scripts/python.exe -m pytest` 为973 passed、10 skipped in161.21s；10项均Windows符号链接或Linux descriptor-safe删除/中断恢复语义，由Linux CI继续验证。早期并行编辑收集快照的旧失败未作为最终结果；root新增same-commit当前/退休进程引用测试后修正Windows测试路径模型（生产POSIX逻辑不变），重新全套通过。代码已冻结，尚待CI发布、VSCode正式安装、生产compact/单副本归并及最终门户验收。

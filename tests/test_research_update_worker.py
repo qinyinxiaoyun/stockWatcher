@@ -9,17 +9,18 @@ from stock_watch.research_cli import _atomic_text
 from stock_watch.worker import run_worker_once
 
 
-def test_backup_retains_original_database(tmp_path):
+def test_research_backup_keeps_only_latest_restorable_snapshot(tmp_path):
     database = tmp_path / 'app.sqlite'
     conn = sqlite3.connect(database, isolation_level=None)
     conn.execute('CREATE TABLE evidence(value TEXT)')
     conn.execute("INSERT INTO evidence VALUES ('before')")
     service = ResearchUpdateService(SimpleNamespace(database_path=database))
-    service._backup(conn)
+    first = service._backup(conn)
+    assert gzip.decompress(first.read_bytes()).startswith(b'SQLite format 3\x00')
     conn.execute("UPDATE evidence SET value='after'")
     service._backup(conn)
-    backups = list((tmp_path / 'research' / 'backups').glob('*.sqlite.gz'))
-    assert len(backups) == 2
+    backups = list((tmp_path / 'backups').glob('managed-*.sqlite.gz'))
+    assert len(backups) == 1 and not first.exists()
     values = []
     for index, path in enumerate(backups):
         restored = tmp_path / ('restored-' + str(index) + '.sqlite')
@@ -28,7 +29,7 @@ def test_backup_retains_original_database(tmp_path):
         with sqlite3.connect(restored) as backup:
             assert backup.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
             values.append(backup.execute('SELECT value FROM evidence').fetchone()[0])
-    assert sorted(values) == ['after', 'before']
+    assert values == ['after']
     conn.close()
 
 
@@ -95,7 +96,7 @@ def test_real_queue_export_retry_does_not_append_again(tmp_path, monkeypatch):
     assert len(ResearchStore(conn).list_baselines()) == 1
     assert ResearchUpdates(conn).get_status('tester','run1')['status'] == 'completed'
     assert (settings.research_report_dir / 'index.md').exists()
-    backup = next((tmp_path / 'research' / 'backups').glob('*.sqlite.gz'))
+    backup = next((tmp_path / 'backups').glob('managed-*.sqlite.gz'))
     restored = tmp_path / 'restored.sqlite'
     with gzip.open(backup, 'rb') as source:
         restored.write_bytes(source.read())
@@ -105,7 +106,7 @@ def test_real_queue_export_retry_does_not_append_again(tmp_path, monkeypatch):
 
 
 def test_compression_failure_does_not_publish_or_leak_partial_backup(tmp_path, monkeypatch):
-    import stock_watch.research_update_worker as module
+    import stock_watch.backups as module
     database = tmp_path / 'app.sqlite'
     conn = sqlite3.connect(database, isolation_level=None)
     conn.execute('CREATE TABLE evidence(value TEXT)')
@@ -115,13 +116,13 @@ def test_compression_failure_does_not_publish_or_leak_partial_backup(tmp_path, m
     monkeypatch.setattr(module.gzip, 'GzipFile', fail)
     with pytest.raises(OSError):
         ResearchUpdateService(SimpleNamespace(database_path=database))._backup(conn)
-    assert list((tmp_path / 'research' / 'backups').iterdir()) == []
+    assert [p.name for p in (tmp_path / 'backups').iterdir()] == ['.latest.lock']
     assert conn.execute('SELECT value FROM evidence').fetchone()[0] == 'retained'
     conn.close()
 
 
 def test_archive_readback_failure_aborts_before_rename(tmp_path, monkeypatch):
-    import stock_watch.research_update_worker as module
+    import stock_watch.backups as module
     import io
     conn = sqlite3.connect(':memory:', isolation_level=None)
     conn.execute('CREATE TABLE evidence(value TEXT)')
@@ -129,8 +130,8 @@ def test_archive_readback_failure_aborts_before_rename(tmp_path, monkeypatch):
     monkeypatch.setattr(module.gzip, 'open', lambda *args, **kwargs: io.BytesIO(b'wrong snapshot'))
     directory = tmp_path / 'backups'
     with pytest.raises(ValueError, match='archive verification failed'):
-        module.compressed_research_backup(conn, directory)
-    assert list(directory.iterdir()) == []
+        module.latest_database_backup(conn, tmp_path)
+    assert [p.name for p in directory.iterdir()] == ['.latest.lock']
     assert conn.execute('SELECT value FROM evidence').fetchone()[0] == 'retained'
     conn.close()
 
@@ -148,16 +149,18 @@ def test_backup_refuses_caller_write_transaction(tmp_path):
 
 
 def test_backup_persists_archive_name_before_removing_raw_snapshot(tmp_path, monkeypatch):
-    import stock_watch.research_update_worker as module
+    import stock_watch.backups as module
     conn = sqlite3.connect(':memory:', isolation_level=None)
     conn.execute('CREATE TABLE evidence(value TEXT)')
     observed = []
     def sync(directory):
         observed.append(sorted(path.suffix for path in directory.iterdir()))
     monkeypatch.setattr(module, '_sync_directory', sync)
-    archive = module.compressed_research_backup(conn, tmp_path / 'backups')
+    archive = module.latest_database_backup(conn, tmp_path)
     assert archive.is_file()
-    assert observed == [['.gz', '.sqlite'], ['.gz']]
+    assert observed[0] == ['.gz', '.json', '.lock', '.sqlite']
+    assert observed[1] == ['.gz', '.json', '.lock', '.sqlite']
+    assert observed[-1] == ['.gz', '.json', '.lock']
     conn.close()
 
 

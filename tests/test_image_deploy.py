@@ -118,7 +118,7 @@ else:
     sys.argv = ["-", *python_args[1:]]
 code = code.replace("/data", (root / "shared" / "data").as_posix())
 os.environ["MONITOR_ENABLED"] = os.environ.get("DOUBLE_MONITOR", "false")
-if "source.backup" in code:
+if "source.backup" in code or "latest_database_backup(" in code:
     if os.environ.get("DOUBLE_BACKUP_FAIL"):
         raise SystemExit(4)
     if os.environ.get("DOUBLE_BACKUP_SCHEMA_DRIFT"):
@@ -269,7 +269,7 @@ def test_existing_real_queue_is_rejected_before_stopping_services_or_backup(depl
     assert not any("init-db" in call["args"] for call in calls)
     assert container_state(base) == original
     assert f"BUILD_SHA={OLD_SHA}" in (base / "shared" / "image-release.env").read_text(encoding="utf-8")
-    backups = list((base / "shared" / "data" / "backups").glob("pre-image-*.db"))
+    backups = list((base / "shared" / "data" / "backups").glob("managed-*.sqlite.gz"))
     assert backups == []
 
 
@@ -287,7 +287,12 @@ def test_success_and_idempotent_redeployment(deployment, approve):
             (base / "current-image").unlink()
     assert worker_starts(calls)
     assert (base / "shared" / "image-release.env").read_text(encoding="utf-8") == f"STOCK_WATCH_IMAGE={IMAGE}\nBUILD_SHA={SHA}\n"
-    assert len(list((base / "shared" / "data" / "backups").glob("pre-image-*.db"))) == 2
+    directory = base / 'shared' / 'data' / 'backups'
+    archives = list(directory.glob('managed-*.sqlite.gz'))
+    assert len(archives) == 1
+    manifest = json.loads((directory / 'latest.json').read_text())
+    assert directory / manifest['archive'] == archives[0]
+    assert any('worker' in call['args'] and 'run' in call['args'] for call in calls)
 
 
 @pytest.mark.parametrize("scenario,stage", [("DOUBLE_BAD_IMAGE", "image-pull"), ("DOUBLE_BAD_READY", "app-readiness"), ("DOUBLE_STALE_WORKER", "worker-heartbeat"), ("DOUBLE_MONITOR", "monitor-policy")])
@@ -307,7 +312,7 @@ def test_first_deployment_initializes_an_empty_persistent_directory(deployment):
     assert result.returncode == 0, result.stderr
     assert worker_starts(calls)
     assert (base / "shared" / "data" / "stock-watch.db").is_file()
-    assert not list((base / "shared" / "data" / "backups").glob("*.db"))
+    assert not list((base / "shared" / "data" / "backups").glob("managed-*.sqlite.gz"))
 
 
 @pytest.mark.parametrize("schema_changes", [False, True])
@@ -325,7 +330,7 @@ def test_failed_migration_only_recovers_previous_containers_when_schema_unchange
     with sqlite3.connect(base / "shared" / "data" / "stock-watch.db") as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == (3 if schema_changes else 2)
     assert f"BUILD_SHA={OLD_SHA}" in (base / "shared" / "image-release.env").read_text(encoding="utf-8")
-    assert list((base / "shared" / "data" / "backups").glob("pre-image-*.db"))
+    assert list((base / "shared" / "data" / "backups").glob("managed-*.sqlite.gz"))
 
 
 def test_queue_arriving_after_preflight_restores_original_running_worker(deployment):
@@ -391,7 +396,7 @@ def test_unknown_or_unhealthy_original_service_is_rejected_untouched(deployment,
     assert result.returncode != 0
     assert service_mutations(calls) == []
     assert container_state(base) == containers
-    assert not list((base / "shared" / "data" / "backups").glob("*.db"))
+    assert not list((base / "shared" / "data" / "backups").glob("managed-*.sqlite.gz"))
 
 
 @pytest.mark.parametrize("service", ["app", "worker"])
