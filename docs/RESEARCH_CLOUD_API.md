@@ -19,7 +19,7 @@ RESEARCH_API_TOKEN=
 RESEARCH_MAX_REQUEST_BYTES=4194304
 ```
 
-`RESEARCH_REPORT_DIR` 默认 `DATA_DIR/research/reports`，必须处于持久 `DATA_DIR` 内。worker备份在数据库目录下 `research/backups`。备份含原数据库数据，仅留服务器受保护持久目录，不返回云端。报告目录和信任文件禁止链接路径。
+`RESEARCH_REPORT_DIR` 默认 `DATA_DIR/research/reports`，必须处于持久 `DATA_DIR` 内。worker备份在数据库目录下 `research/backups`。新备份为私有的 `.sqlite.gz`：先建立SQLite一致快照并核对完整性，再压缩并解压比对SHA256，通过后原子发布压缩备份，清理本次中间文件。旧的未压缩备份仍可恢复。恢复压缩备份时先解压到独立文件、核对SQLite完整性，再按既有恢复流程操作；不能把gzip文件直接作为SQLite打开。备份含原数据库数据，仅留服务器受保护持久目录，不返回云端。报告目录和信任文件禁止链接路径。
 
 HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭证；保存在未跟踪环境文件，不能使用网页密码、企业微信、模型或部署密钥。`RESEARCH_API_PRINCIPAL` 是稳定ASCII服务身份；轮换token时保持它，以便仍可查询原回执。固定白名单仅允许三家公司，可缩小不能扩大。
 

@@ -761,3 +761,11 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 实际 `.venv/Scripts/python.exe tmp/verify-two-company-research-candidates.py tmp/research-20261201-two-company-snapshot.json <candidate>` 对两份真实载荷分别通过内存库v3→v4、真实SQLite备份integrity、真实MD/JSON/index导出、请求与新编号同文幂等、配置/seen/outbox保留、完整/部分覆盖anchor。阿里最后统一利润率舍入（8838/60973=14.49494%，两位14.49），重跑最终载荷后通过。业务代码未改，不重复同日已通过的931项Linux回归或重新部署。
 - 两家均先通过StockWatcher刷新CAS并查新run_not_found，再生产提交。兆易 `manual-gigadevice-recovery-20261201-v4` completed，committed/exported=true、v3→4、hash3a0383506f589d900e42287da87c4f881e58bb4d84b8495494f3332c23a0d429，coverage_complete=true/gaps0，water/window_from均推进12/1 22:03:05。阿里 `research-20261201-220305-alibaba-v4` completed，committed/exported=true、v3→4、hash5ce55c321a9494e24092433e358420dc44f4c7c68791fe49c6657989134e16ea，coverage_complete=false/gaps4，材料截止12/1 22:03:05，water/window_from保留11/11 04:59:42。最终三家公司快照均v4，中芯仍保持此前已验收版本。两条只读数据库回执与插件最终快照一致。
 - 实际 `.venv/Scripts/python.exe tmp/portal-ops.py check 216a24c9fe3ab866fe13e55a6358de712f6f457c --two-recovered` 唯一一次增强HTTPS验收exit0：5个股票页精确匹配当前订阅并集、5研究页76来源锚点，新增两家v4/精确hash/财务期间/30和24来源、完成导出、覆盖状态、缺口原文与water逐项一致；登录/多标签CSRF/Origin/退出隔离/period label/health/ready全部通过。本轮未重新跑SMIC专项，但其常规页面仍覆盖。没有实际浏览器UI操作或触发外部消息；仅研究数据和文档更新，监控/配置/调度/业务镜像保持。
+
+## 2026-12-02 两家公司研究与备份空间修复
+
+- 操作者追加要求立即更新片仔癀和生益科技。只读生产完整快照确认两家均v1，材料截止统一为北京时间2026-12-02 08:28:37。两家不在云端三公司写入白名单，沿用既有六公司ResearchStore手工维护路径准备备份、CAS与导出；不扩大OAuth白名单或伪造云端运行回执。
+- 同时发现12/2阿里云任务真实终态为backup_failed、committed/exported均false；旧v4保持。服务器数据库514105344字节，剩余约172339200字节，连完整一致SQLite快照也无法容纳；备份目录权限及容器UID正常。此为已证实的容量阻断，未以新闻、取证或payload猜测替代诊断。
+- 准备受限两目录的25份旧备份无损归档计划，保留每目录最新两份raw，预计原2425520128字节压为762217090字节、释放1663303038字节。源SQLite完整性、源stat、SHA256、gzip解压SHA、文件落盘与原子无覆盖发布均核对后才移除对应raw。第一次执行被自动审批拒绝，未创建进程；操作者明确授权“允许，校验压缩副本后移除对应原件”后才执行同一已审计划，归档最终结果待核。
+- 新worker研究备份仍先建立完整一致SQLite快照，并核完整性；随后私有gzip压缩、流式解压比对SHA256，通过后发布并fsync，再清理本次raw中间文件。失败不进入研究写事务，不删除历史备份。新增压缩失败、回读不符、调用方事务及目录落盘次序用例，真实队列重试验证改为从压缩备份恢复核对。独立审查未发现阻断问题。
+- 实际Python3.12.12完整 `.venv/Scripts/python.exe -m pytest`：933 passed、2 skipped in161.60s；两项为本机symlink限制，Linux CI待核。测试全离线，未调用新闻、模型、企业微信或服务器。生产发布、两家公司新版本、持久手工回执与门户验收尚待完成；原有未提交笔记保留。
