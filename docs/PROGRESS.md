@@ -833,3 +833,11 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 独立只读审查通过。实际专项 `.venv/Scripts/python.exe -m pytest tests/test_dashboard_views.py tests/test_dashboard_data.py tests/test_dashboard_api.py tests/test_dashboard_browser_contract.py tests/test_dashboard_auth.py` 为103 passed；覆盖未知/部分/完整资料、转义、真实枚举、全量搜索口径、成员停用及有效关注。完整测试首次工具执行通道中断且未取得最终回执，未冒称通过；实际重跑 `.venv/Scripts/python.exe -m pytest -q` 为979 passed、10 skipped in195.68s，跳过项由Linux CI继续核验。退出状态与测试摘要存ignored tmp/overview-pytest-20261203-result.json和log。
 - 使用本机Edge158/Playwright对纯本地公开公司与模拟成员fixture实际渲染1440/1024/768/390/320px，概览无横向溢出、无运行错误；搜索、空态、资料展开和成员折叠通过，root查看了桌面/平板/手机和登录截图。发布前另用真实HTTPS浏览器完成旧版登录、两尺寸概览、搜索、空态、研究导航和退出基准；未持久化登录cookie或输出凭证。
 - 实际 `tmp/overview-release-check.py capture` 在生产容器SQLite3.46.1捕获schema7配置/成员/研究全表及DDL/环境保护指纹，integrity/FK通过。新页面仅改views与展示测试，未修改研究数据、监控配置、权限或调度；正式发布后继续核对保护指纹、单备份与线上浏览器效果。
+
+## 2026-12-03 股票概览发布验收
+
+- 概览提交dc1c638f133f65ba49c3a583ca58e3da8570b575已推送并部署，工作流[47068659910](https://github.com/qinyinxiaoyun/stockWatcher/actions/runs/47068659910) test/image/deploy全部success，Linux实际989 passed in51.14s。生产镜像摘要1d8e6d4a9687a8abceabbe5add392682fc0d84bf918f503092dbb68b2a82f078，SQLite3.46.1；app/worker健康，同步research-gateway后同镜像同提交，网关只读根、UID10001、compose权限和白名单保持。
+- 实际 `tmp/overview-release-check.py verify dc1c638...` 与发布前schema7保护指纹完全一致，配置/成员/研究全表、DDL、环境无变化，容器内integrity/FK通过。实际已认证StockWatcher research_get_snapshot(full=false)成功，contract_version1、原3家公司白名单可读；未创建研究更新或触发真实消息、新闻或模型请求。
+- 实际 `tmp/portal-ops.py check dc1c638...` 核对当前订阅并集5只股票、6研究证券、5详情/99来源锚点、period标签、未登录隔离、多标签CSRF、原生Origin、退出和health/ready全部通过。本次不重跑各公司的专项更新核验，不能把对应false字段误读为新版研究提交失败；完整研究保护指纹已独立核对。
+- 实际 `node tmp/check-live-overview.cjs after` 使用Edge158.0.4370.45完成真实HTTPS登录、1440/390px概览、成员折叠/缺口展开、搜索、空结果、研究导航、390px详情与原生退出，均通过且无横向溢出/页面运行错误。root实际查看线上桌面/手机概览及详情截图，正文状态与已保存记录一致；仅保存ignored截图，不持久化cookie或打印凭证。
+- 实际 `tmp/release-v7-status.py dc1c638...` 于北京时间16:52验收：主库174698496字节，单份最新gzip备份37698467字节（约36MiB），双SHA/SQLite头/schema7通过；部署前旧恢复点已轮换、没有累积第二份。磁盘可用10286182400字节（约9.58GiB），VSCode仅Stable-fd90a6deb021003d28f232fd2199a70348aa3d28且维护timer active，journal512MiB/14天策略保持；监控和原环境开关未改。全部授权变更已完成，无待执行生产步骤。
