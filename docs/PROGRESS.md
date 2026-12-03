@@ -816,3 +816,20 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - journal已实际 `tmp/host-storage-maintenance.py apply-journal`：原子安装唯一受限dropin，核有效512M/32M/14day，restart/rotate/vacuum后service active；占用2458001408→503349248字节，释放1954652160字节。VSCode在活跃CLI同commit源码确认native KEEP_LRU固定5且无可设为1的选项，因此新增独立缓存维护unit/timer，保持唯一股票worker与原监控权限。保留native LRU首个有效server1.148.0/661626…及launcher；4个旧版无活动引用，预计释放2809344000字节。持久退休清单/隔离目录覆盖半删与重启恢复，同commit新旧路径引用单独辨识，设置/extensions不动；正式安装清理尚待Linux测试通过。
 - 已受控 `tmp/storage-release-ops.py install-script 80d76cc...` 更新root-owned固定部署脚本，旧SHA256928f1fc…→abfc0d3…，仅备份分支改用共用模块/worker，权限与部署gate授权保持。原研究备份/迁移备份目录尚未删，原有效基线保持。独立只读审查覆盖备份原子性、schema7语义及VSCode中断恢复；阶段验证结果和正式发布回执待下段补齐。
 - 实际最终完整 `.venv/Scripts/python.exe -m pytest` 为973 passed、10 skipped in161.21s；10项均Windows符号链接或Linux descriptor-safe删除/中断恢复语义，由Linux CI继续验证。早期并行编辑收集快照的旧失败未作为最终结果；root新增same-commit当前/退休进程引用测试后修正Windows测试路径模型（生产POSIX逻辑不变），重新全套通过。代码已冻结，尚待CI发布、VSCode正式安装、生产compact/单副本归并及最终门户验收。
+
+## 2026-12-03 存储策略发布验收
+
+- 存储提交774c5193dd3661261a8f259a9a57ecd6926032ba已推送并发布；工作流46900899937的test/image/deploy全部success，Linux实际983 passed in73.48s，包含Windows跳过用例。真实镜像SQLite3.46.1，摘要00baeb39f52503f7e4c00a2942fb74695580a40fa19e661c241f6f0cde933ec4，app/worker/research-gateway已统一该提交，均健康、UID10001、只读根；监控开关、环境、白名单及权限保持。
+- 实际 `tmp/storage-release-ops.py finalize 774c519...` 持有部署锁完成生产schema7核验、VACUUM、可恢复备份及冻结历史路径归并，耗时28.282秒、RSS峰28084KiB。迁移原170612条观察完整13字段逐项SHA一致，4505份唯一正文；其余业务表、配置、研究及结构保护核对通过。库由634519552整理至171851776字节，恢复gzip后全表SHA/FK/integrity通过；之后正常扫描增长并非迁移丢失或重新复制全文。
+- 正式新恢复点验收后才删除冻结的40份旧SQLite副本（31备份、9演练），释放4264042496个已分配字节；保留迁移证据、旧代码和ZIP。全局latest.json只指向1份受管备份，部署与研究共用；本次没有扩展手工导出路径的自动删除范围。
+- 实际 `tmp/host-storage-maintenance.py apply-vscode` 安装受限独立服务/五分钟timer并移除4个旧版，释放2809344000字节，保留当时当前版、launcher、设置及extensions。12/3再次核验已随原生升级自动仅保留Stable-fd90a6deb021003d28f232fd2199a70348aa3d28，timer active、服务成功，证明后续升级仍执行仅当前版规则。journal已限制512MiB/14天，本次约480MiB，既有轮转成功；Swap及其他服务未改。
+- 实际 `tmp/release-v7-status.py 774c519...` 于北京时间12/3 10:24复核：库174698496字节、唯一gzip备份42988446字节，压缩SHA/解压SHA/SQLite头及schema7均通过，磁盘可用10347745280字节（约9.64GiB）。public health/ready正常。实际 `tmp/portal-ops.py check 774c519... --pzh-sy-updated` 验证5只订阅股票、6研究证券、99来源锚点及登录/CSRF/Origin/退出，真实认证StockWatcher快照可读；未触发真实消息或模型请求。
+- 宿主旧SQLite对新增julianday表达式索引产生的integrity误报已通过运行时差异定位：宿主只作只读普通SELECT统计，正式完整性/恢复/全表SHA全部在部署的SQLite3.46.1容器运行。实际 `tmp/verify-storage-data.py verify` 修正为容器内核验后通过；未删索引或放宽数据库检查。执行回执存于ignored tmp/storage-release-finalize-20261202.json及tmp/storage-final-status-20261202.json。
+
+## 2026-12-03 股票概览页面优化
+
+- 概览改为墨青导航、暖白主区及四项全量统计，股票研究前置，成员订阅默认折叠、搜索时展开。卡片直接展示研究版本、有效关注人数、财务期间、材料截止、来源数和研究入口；资料缺口可原生展开。保持同源外链CSS，无新脚本、字体或行情依赖。
+- 基本面可参考与资料覆盖分开：gaps存在或coverage_complete=false明确待补核，未知覆盖不由空gaps推断完成；只有显式true且无gaps标为本次窗口已核验。全局统计与搜索结果数量区分，基础研究待完善明确为未列入可参考的股票。停用成员及暂停/未启用关注不计有效人数；方向both/positive/negative与推送all/important/none按真实枚举展示。
+- 独立只读审查通过。实际专项 `.venv/Scripts/python.exe -m pytest tests/test_dashboard_views.py tests/test_dashboard_data.py tests/test_dashboard_api.py tests/test_dashboard_browser_contract.py tests/test_dashboard_auth.py` 为103 passed；覆盖未知/部分/完整资料、转义、真实枚举、全量搜索口径、成员停用及有效关注。完整测试首次工具执行通道中断且未取得最终回执，未冒称通过；实际重跑 `.venv/Scripts/python.exe -m pytest -q` 为979 passed、10 skipped in195.68s，跳过项由Linux CI继续核验。退出状态与测试摘要存ignored tmp/overview-pytest-20261203-result.json和log。
+- 使用本机Edge158/Playwright对纯本地公开公司与模拟成员fixture实际渲染1440/1024/768/390/320px，概览无横向溢出、无运行错误；搜索、空态、资料展开和成员折叠通过，root查看了桌面/平板/手机和登录截图。发布前另用真实HTTPS浏览器完成旧版登录、两尺寸概览、搜索、空态、研究导航和退出基准；未持久化登录cookie或输出凭证。
+- 实际 `tmp/overview-release-check.py capture` 在生产容器SQLite3.46.1捕获schema7配置/成员/研究全表及DDL/环境保护指纹，integrity/FK通过。新页面仅改views与展示测试，未修改研究数据、监控配置、权限或调度；正式发布后继续核对保护指纹、单备份与线上浏览器效果。
