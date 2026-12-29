@@ -62,6 +62,109 @@ def tagged_json(prompt, tag):
     return json.loads(prompt.split('<' + tag + '>\n', 1)[1].split('\n</' + tag + '>', 1)[0])
 
 
+def add_source(doc, source_id, available):
+    doc['sources'].append(dict(doc['sources'][0], id=source_id,
+                               url='https://example.invalid/' + source_id,
+                               published_at=None, available_at=available.isoformat()))
+
+
+@pytest.mark.parametrize('section', SECTIONS)
+def test_new_topic_reaches_prompt_from_any_section_without_lookahead(store, section):
+    base = document(BASE - timedelta(hours=2))
+    store.append_baseline(base, (BASE - timedelta(hours=1)).isoformat())
+    updated = document()
+    add_source(updated, 'launch', BASE)
+    new_fact = '启航芯片 ZX900 量产认证通过。'
+    updated['sections'][section]['statements'].append(dict(kind='fact', text=new_fact, evidence_ids=['launch']))
+    store.append_baseline(updated, BASE.isoformat())
+    article = replace(ARTICLE, title='启航芯片 ZX900 量产进展', summary='')
+    earlier = replace(article, published_at=BASE - timedelta(minutes=10))
+    before = select_context(store.conn, TARGET.symbol, earlier, DECISION)
+    assert before['baseline_ref']['version'] == 1
+    assert 'launch' not in {s['id'] for s in before['sources']}
+    after = select_context(store.conn, TARGET.symbol, article, DECISION)
+    assert after['baseline_ref']['version'] == 2
+    facts = after['material']['statements']
+    assert facts[0] == dict(section=section, kind='fact', text=new_fact, evidence_ids=['launch'])
+    assert {'business_model', 'risks'} <= {s['section'] for s in facts}
+    assert len(facts) <= 6
+    prompt = build_analysis_prompt(replace(article, research_context=after), (TARGET,))
+    assert new_fact in prompt and 'https://example.invalid/launch' in prompt
+
+
+def test_distinct_transaction_and_its_caveat_beat_generic_cash_flow(store):
+    doc = document()
+    add_source(doc, 'sale', BASE - timedelta(days=1))
+    doc['sections']['governance']['statements'] = [
+        dict(kind='inference', text='资本开支影响现金流。', evidence_ids=['s']),
+        dict(kind='fact', text='星河 ADS 成交对价已披露。', evidence_ids=['sale']),
+        dict(kind='unknown', text='星河持股成本未知，仍无法确认净现金流。', evidence_ids=['sale'])]
+    for section in ('earnings_drivers', 'business_model', 'industry_cycle', 'risks'):
+        doc['sections'][section]['statements'].append(
+            dict(kind='fact', text='云业务收入和现金流变化。', evidence_ids=['s']))
+    store.append_baseline(doc, BASE.isoformat())
+    article = replace(ARTICLE, title='星河 ADS 减持对现金流的影响', summary='')
+    view = select_context(store.conn, TARGET.symbol, article, DECISION)
+    selected = view['material']['statements']
+    assert [item['kind'] for item in selected[:2]] == ['fact', 'unknown']
+    assert all(item['evidence_ids'] == ['sale'] for item in selected[:2])
+
+
+def test_recent_relevant_fact_survives_longer_old_paragraph_and_newer_unrelated_item(store):
+    doc = document()
+    add_source(doc, 'old', BASE - timedelta(days=5))
+    add_source(doc, 'new', BASE - timedelta(days=1))
+    doc['sections']['governance']['statements'] = [
+        dict(kind='fact', text='回购及注销安排仍待审核。', evidence_ids=['old']),
+        dict(kind='fact', text='授予雇员股份奖励。', evidence_ids=['s']),
+        dict(kind='fact', text='回购已完成注销。', evidence_ids=['new'])]
+    store.append_baseline(doc, BASE.isoformat())
+    article = replace(ARTICLE, title='回购及注销安排', summary='')
+    view = select_context(store.conn, TARGET.symbol, article, DECISION)
+    passages = [item for item in view['material']['statements'] if item['section'] == 'governance']
+    assert [p['evidence_ids'][0] for p in passages] == ['old', 'new']
+
+
+def test_product_inventory_does_not_pull_treasury_share_evidence(store):
+    doc = document()
+    add_source(doc, 'channel', BASE - timedelta(days=2))
+    add_source(doc, 'treasury', BASE)
+    doc['sections']['industry_cycle']['statements'].append(
+        dict(kind='fact', text='存储芯片的渠道库存偏高，价格承压。', evidence_ids=['channel']))
+    doc['sections']['governance']['statements'].append(
+        dict(kind='fact', text='回购价格已披露，库存股为零。', evidence_ids=['treasury']))
+    store.append_baseline(doc, BASE.isoformat())
+    article = replace(ARTICLE, title='存储芯片渠道库存和价格变化', summary='')
+    result = select_context(store.conn, TARGET.symbol, article, DECISION)
+    assert result['material']['statements'][0]['evidence_ids'] == ['channel']
+    assert 'treasury' not in {s['id'] for s in result['sources']}
+    equity = select_context(store.conn, TARGET.symbol, replace(article, title='库存股'), DECISION)
+    assert equity['material']['statements'][0]['evidence_ids'] == ['treasury']
+
+
+def test_source_dates_resolve_ties_without_matching_source_ids_or_arrival_order(store):
+    doc = document()
+    add_source(doc, 'new', BASE - timedelta(hours=1))
+    add_source(doc, 'old', BASE - timedelta(days=1))
+    doc['sections']['governance']['statements'] = [
+        dict(kind='fact', text='前期已回购。', evidence_ids=['old']),
+        dict(kind='fact', text='本期已回购。', evidence_ids=['new']),
+        dict(kind='fact', text='补录前期回购。', evidence_ids=['old'])]
+    add_source(doc, 'DRAM', BASE)
+    doc['sections']['catalysts']['statements'] = [
+        dict(kind='fact', text='无关的业务活动。', evidence_ids=['DRAM'])]
+    metric = doc['sections']['financial_quality']['metrics'][0]
+    doc['sections']['governance']['metrics'] = [
+        dict(metric, name='回购额', evidence_ids=[ref]) for ref in ('old', 'new')]
+    store.append_baseline(doc, BASE.isoformat())
+    article = replace(ARTICLE, title='回购', summary='')
+    view = select_context(store.conn, TARGET.symbol, article, DECISION)
+    assert view['material']['statements'][0]['evidence_ids'] == ['new']
+    assert view['material']['metrics'][0]['evidence_ids'] == ['new']
+    price_view = select_context(store.conn, TARGET.symbol, ARTICLE, DECISION)
+    assert 'DRAM' not in {s['id'] for s in price_view['sources']}
+
+
 def test_relevant_hypothesis_counter_and_sources_are_selected_read_only(store):
     store.append_baseline(document(), BASE.isoformat())
     before = store.conn.total_changes

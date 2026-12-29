@@ -848,3 +848,15 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 实际执行 `.venv/Scripts/python.exe tmp/dec28-audit.py capture`，生产 schema 7 完整性、外键及旧版导出匹配通过。经授权的研究连接读取三家摘要和逐家全文，旧合同要求每次 UPDATE 重传全文，旧任务还要求按覆盖时间串行查完整基线、检索、提交并等导出。三份当前文档共约 20.8 万字符。该流程增加了处理负担，平台没有提供提前停止的内部原因。
 - 添加受限证据增量、简短快照及同身份回执恢复。服务端以固定旧版本合并后执行完整校验，保留备份、乐观锁、幂等、导出及独立覆盖水位。未修改权限、监控、数据结构或投递。任务正文改为核验单家公司后立即提交，再集中跟踪回执，指定可信同本回退和缺失链接。
 - 实际执行 `.venv/Scripts/python.exe -m pytest -q tests/test_research_updates.py tests/test_research_update_worker.py tests/test_research_http.py tests/test_research_mcp.py` 为 95 passed、1 skipped。完整 `.venv/Scripts/python.exe -m pytest -q` 为 993 passed、10 skipped，耗时 187 秒，跳过项涉及 Linux 行为或本机不允许的符号链接。发布、任务原位更新、生产三份材料的保存导出和下次定时运行另行验收。
+
+## 2026-12-29 三家公司更新发布及分析输入核验
+
+- 已推送 `714b10d9ef434f8cbb712839cd7a9031fe62f38b`。[发布工作流](https://github.com/qinyinxiaoyun/stockWatcher/actions/runs/52430585012) 的 Linux 测试为 1003 passed，镜像和部署成功。执行 `tmp/sync-research-gateway-image.py sync 714b10d…` 和 `tmp/dec28-audit.py release 714b10d…`，三进程健康，发布未改变研究、配置、权限、DDL 或环境。已认证的研究快照可读到摘要增量合同和本身份运行编号。
+- 直接修改并回读既有云端任务正文，4189 字符缩至 1670 字符，逐字比对通过。任务 ID、模型、环境、时区及工作日 05:00 计划均保持不变。下次实跑另验，未新增调度。
+- `.venv/Scripts/python.exe tmp/dec29-rehearse.py` 对照生产三份公开快照在独立临时数据库重放，校验备份轮换、重复请求、原始十章、假设与监控映射、财报、JSON 和 Markdown 导出。核对 Markdown 时已按实际转义格式检查证据编号、URL 和题名。原快照与摘要紧凑 JSON 分别为 294970 和 14460 字节。三份增量请求合计 26051 字节，合并后文档共 307934 字节。
+- 通过原研究连接逐家调用 `research_submit_update` 和 `research_get_run_status`。北京时间 10:26 三家依次 completed，committed 和 exported 均为 true，增量、合并后全文、回执及网页一致。兆易创新 v7→v8，`research-20261229-020726-gigadevice-verified-v1`，44 份来源。阿里巴巴 v7→v8，`research-20261229-021548-alibaba-verified-v1`，37 份来源。中芯国际 v6→v7，`research-20261229-021548-smic-verified-v1`，26 份来源。
+- 兆易区分新增公司回购与朱一明的同一增持计划，加入 GD32 开发平台及存储渠道反证。阿里核对三份委员会章程、SEC 中报同本、ADS 比例与交易总价、云业务和监管，保留中报两表差异。中芯核对 11 月末同本及两份 12 月港交所原件，补充同业和监管。已核实的历史缺口按项移除。完整行业及监管覆盖和部分原始链接仍待核，三份 coverage_complete 均为 false，完整水位仍为 12 月 1 日及 11 月 11 日。没有把新增文档等同于全窗口核验完成。
+- 实测 `tmp/dec28-audit.py after 714b10d…`、`tmp/release-v7-status.py 714b10d…`、`tmp/portal-ops.py check 714b10d… --dec29`。历史版本完整、导出逐份匹配、三份均具备基础研究能力、无待处理项、完整性和外键正常，单一压缩备份及两次哈希校验通过。HTTPS 登录后 5 个详情页共 132 个证据锚点，三家公司新版本、全部 20 个新增来源、28 条陈述及缺口在网页逐项核验通过。
+- 使用 `tmp/dec29-context-check.py detail` 在离线副本模拟 9 个相关主题的入库前后新闻。原路径版本选择正确，但固定四章、同分偏向旧记录，9 个主题无一选到本轮新增来源。修正后 9 个主题均在实际分析提示词中选到对应证据，原时点新闻均保留旧版，紧凑 JSON 为 9432–15449 字节。只测输入，未调用真实模型或向用户投递。未改变新闻采集、等级、投递、预算或权限。
+- 相关回归 `.venv/Scripts/python.exe -m pytest -q tests/test_research_analysis.py tests/test_research_updates.py tests/test_research_update_worker.py tests/test_research_mcp.py tests/test_research_http.py` 为 129 passed、1 skipped。
+- 完整离线回归 `.venv/Scripts/python.exe -m pytest -q` 为 1006 passed、10 skipped，耗时 184.09 秒。Linux 及线上摘录验收另记。
