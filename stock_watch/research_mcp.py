@@ -217,7 +217,7 @@ def create_mcp_app(settings: Settings | None = None, config: MCPSettings | None 
                                         now=datetime.now(timezone.utc).isoformat())
                 if method == 'get_status':
                     return store.get_status(token.subject, *args)
-                return store.snapshot(*args, **kwargs)
+                return store.snapshot(*args, principal=token.subject, **kwargs)
             except ResearchUpdateError as exc:
                 return {'error': exc.code}
             except Exception:
@@ -237,7 +237,7 @@ def create_mcp_app(settings: Settings | None = None, config: MCPSettings | None 
                  annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                            idempotentHint=True, openWorldHint=False))
     async def research_submit_update(payload: dict) -> dict:
-        """Queue UPDATE/NO_CHANGE/INCOMPLETE research. Requires research:write. Query receipt afterwards."""
+        """Queue an UPDATE (evidence delta or complete document), NO_CHANGE or INCOMPLETE. Query receipt afterwards."""
         return await invoke('submit', payload, write=True)
 
     @server.tool(meta={'securitySchemes': [{'type': 'oauth2', 'scopes': ['research:read']}]},

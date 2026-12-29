@@ -106,7 +106,8 @@ class ResearchHTTP:
                 result = service.submit(s.research_api_principal, payload, apply_enabled=s.research_apply_enabled, now=datetime.now(timezone.utc).isoformat())
                 return reply(202, result)
             if path.endswith('/snapshot'):
-                return reply(200, service.snapshot(company_ids=companies, full=query.get('full', ['false'])[0] == 'true'))
+                return reply(200, service.snapshot(company_ids=companies, full=query.get('full', ['false'])[0] == 'true',
+                                                   principal=s.research_api_principal))
             return reply(200, service.get_status(s.research_api_principal, path.rsplit('/', 1)[1]))
         except ResearchUpdateError as exc:
             return error(exc.status, exc.code)

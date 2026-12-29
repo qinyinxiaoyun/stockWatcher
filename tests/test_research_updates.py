@@ -210,6 +210,149 @@ def fundamental_queue(queue):
     return queue
 
 
+def delta_payload(q, run='increment'):
+    p = payload(q, run)
+    item = p['items'][0]
+    del item['document']
+    source = dict(id='event', title='Synthetic filing', url='https://example.com/new-filing',
+                  published_at=NOW, available_at=NOW, ingested_at=NOW, locator='Table 2')
+    item['coverage'].update(complete=False, gaps=['Peer releases pending'],
+                            sources=[dict(url=source['url'], status='ok')])
+    fact = dict(kind='fact', text='New filing fact', evidence_ids=['event'])
+    item['delta'] = dict(sources=[source], sections=dict(governance=dict(statements=[fact])))
+    return p
+
+
+def test_delta_round_trip_preserves_history_and_principal_scope(fundamental_queue):
+    q = fundamental_queue
+    old = q.store.get_baseline('gigadevice')
+    p = delta_payload(q)
+    q.submit('svc', p, apply_enabled=True, now=NOW)
+    assert 'run_id' not in q.snapshot(principal='other')['companies'][0]['last_attempt']
+    own = q.snapshot(principal='svc')['companies'][0]['last_attempt']
+    assert own['run_id'] == 'increment' and own['status'] == 'queued'
+    backups, exported = [], []
+    q.process_one(now=NOW, apply_enabled=True, before_apply=backups.append,
+                  exporter=lambda cid: exported.append(q.store.get_baseline(cid)['document']))
+    receipt = q.submit('svc', p, apply_enabled=True, now=NOW)['items'][0]
+    assert receipt['committed'] and receipt['exported'] and not receipt['coverage_complete']
+    assert receipt['coverage_anchor'] == OLD and receipt['covered_through'] is None
+    assert receipt['new_version'] == old['version'] + 1 and backups == ['gigadevice']
+    expected = copy.deepcopy(old['document'])
+    expected['as_of'] = NOW
+    expected['sources'].append(p['items'][0]['delta']['sources'][0])
+    expected['sections']['governance']['statements'].append(
+        dict(kind='fact', text='New filing fact', evidence_ids=['event']))
+    assert exported == [expected]
+    assert not q.process_one(now=NOW, apply_enabled=True)
+    snapshot = q.snapshot(['gigadevice'], now=NOW)
+    assert snapshot['server_time'] == NOW
+    summary = snapshot['companies'][0]
+    assert 'document' not in summary and 'run_id' not in summary['last_attempt']
+    assert summary['brief']['financial_review'] == old['document']['financial_review']
+    assert summary['brief']['recent_facts']['governance'] == 'New filing fact'
+    assert summary['brief']['source_count'] == 2
+    assert q.snapshot(['gigadevice'], full=True)['companies'][0]['document'] == expected
+
+
+@pytest.mark.parametrize('mutation,code', [
+    ('extra', 'invalid_research_fields'), ('bad_section', 'invalid_research_fields'),
+    ('old_url', 'duplicate_source_url'), ('unread', 'delta_source_not_checked'),
+    ('uncited', 'delta_source_not_cited_by_fact'), ('unknown', 'unknown_evidence_reference'),
+    ('future', 'source_time_ordering'), ('duplicate_id', 'duplicate_evidence_id'),
+    ('invalid_metric', 'metric_requires_exact_number'),
+])
+def test_delta_failure_keeps_prior_baseline(fundamental_queue, mutation, code):
+    q = fundamental_queue
+    old = q.store.get_baseline('gigadevice')
+    p = delta_payload(q)
+    item = p['items'][0]
+    delta = item['delta']
+    source = delta['sources'][0]
+    fact = delta['sections']['governance']['statements'][0]
+    if mutation == 'extra':
+        delta['company'] = {'company_id': 'smic'}
+    elif mutation == 'bad_section':
+        delta['sections']['other'] = {}
+    elif mutation == 'old_url':
+        source['url'] = item['coverage']['sources'][0]['url'] = old['document']['sources'][0]['url'] + '#p2'
+    elif mutation == 'unread':
+        item['coverage']['sources'][0]['status'] = 'failed'
+    elif mutation == 'uncited':
+        fact['kind'] = 'inference'
+    elif mutation == 'unknown':
+        fact['evidence_ids'].append('made-up')
+    elif mutation == 'future':
+        source['available_at'] = '2027-01-01T00:00:00Z'
+    elif mutation == 'duplicate_id':
+        source['id'] = fact['evidence_ids'][0] = 'synthetic-financial-report'
+    elif mutation == 'invalid_metric':
+        delta['sections']['governance']['metrics'] = [dict(
+            old['document']['sections']['financial_quality']['metrics'][0],
+            value=1.23, evidence_ids=['event'])]
+    q.submit('svc', p, apply_enabled=True, now=NOW)
+    q.process_one(now=NOW, apply_enabled=True, before_apply=lambda cid: pytest.fail('backup called'))
+    receipt = q.get_status('svc', p['run_id'])['items'][0]
+    assert receipt['error_code'] == 'document_validation_failed' and receipt['validation_code'] == code
+    assert not receipt['committed'] and q.store.get_baseline('gigadevice') == old
+
+
+def test_delta_cas_and_financial_period_guard(fundamental_queue):
+    q = fundamental_queue
+    p = delta_payload(q)
+    delta = p['items'][0]['delta']
+    delta['financial_review'] = dict(period='2026Q3', source_id='event', latest_available_checked=True)
+    q.submit('svc', p, apply_enabled=True, now=NOW)
+    q.process_one(now=NOW, apply_enabled=True)
+    assert q.get_status('svc', p['run_id'])['items'][0]['error_code'] == 'research_readiness_regression'
+    delta['sections']['financial_quality'] = dict(
+        statements=[dict(kind='fact', text='Revenue for Q3', evidence_ids=['event'])],
+        metrics=[dict(name='Revenue', value='125.10', period='2026Q3', unit='元',
+                      currency='CNY', basis='Consolidated', evidence_ids=['event'])])
+    for run in ('corrected', 'concurrent'):
+        q.submit('svc', dict(p, run_id=run), apply_enabled=True, now=NOW)
+    q.process_one(now=NOW, apply_enabled=True, exporter=lambda cid: None)
+    q.process_one(now=NOW, apply_enabled=True, before_apply=lambda cid: pytest.fail('stale backup'))
+    assert q.get_status('svc', 'corrected')['status'] == 'completed'
+    assert q.get_status('svc', 'concurrent')['status'] == 'conflict'
+    doc = q.store.get_baseline('gigadevice')['document']
+    assert doc['financial_review']['period'] == '2026Q3'
+    assert len(doc['sections']['financial_quality']['metrics']) == 2
+
+
+def test_delta_cannot_set_unverified_financial_review_on_unready_base(queue):
+    p = delta_payload(queue)
+    delta = p['items'][0]['delta']
+    delta['financial_review'] = dict(period='2026Q3', source_id='event', latest_available_checked=True)
+    queue.submit('svc', p, apply_enabled=True, now=NOW)
+    queue.process_one(now=NOW, apply_enabled=True, before_apply=lambda cid: pytest.fail('backup called'))
+    item = queue.get_status('svc', p['run_id'])['items'][0]
+    assert item['error_code'] == 'research_readiness_regression'
+    assert not item['committed'] and not item['financial_review_links']['metric_matches_period']
+
+
+def test_delta_envelope_and_dry_run(queue):
+    p = delta_payload(queue)
+    item = p['items'][0]
+    for invalid in (dict(item, result='INCOMPLETE'), dict(item, result='NO_CHANGE'),
+                    dict(item, document={}), dict(item, delta=None), dict(item, expected_base_hash=None)):
+        with pytest.raises(ResearchUpdateError):
+            queue.submit('svc', dict(p, items=[invalid]), now=NOW)
+    queue.submit('svc', p, now=NOW)
+    queue.process_one(now=NOW, apply_enabled=True)
+    assert queue.get_status('svc', p['run_id'])['status'] == 'validated'
+    assert len(queue.store.list_baselines()) == 1
+
+
+def test_incomplete_cannot_advertise_complete_coverage(queue):
+    p = payload(queue, result='INCOMPLETE')
+    queue.submit('svc', p, now=NOW, apply_enabled=True)
+    queue.process_one(now=NOW, apply_enabled=True)
+    result = queue.get_status('svc', p['run_id'])['items'][0]
+    assert not result['coverage_complete'] and result['covered_through'] is None
+    assert result['gaps'] == ['coverage_incomplete']
+
+
 def test_partial_update_saves_document_and_preserves_coverage_anchor(queue):
     original = queue.store.get_baseline('gigadevice')
     p = payload(queue)

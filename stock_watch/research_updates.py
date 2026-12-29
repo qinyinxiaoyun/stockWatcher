@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit
 
 from .research import ResearchStore, SECTIONS, _validate, _time, _keys
+from .research_delta import brief, merge_delta
 
 REPORT_PATHS = {'gigadevice':'/stocks/603986.SH', 'alibaba':'/stocks/9988.HK', 'smic':'/stocks/688981.SH'}
 
@@ -42,6 +43,13 @@ _VALIDATION_CODES = {
     'research tables must be lists': 'invalid_research_tables',
     'invalid financial review': 'invalid_financial_review',
     'unsupported prediction capability': 'unsupported_prediction_capability',
+    'empty research delta': 'empty_delta',
+    'duplicate source URL': 'duplicate_source_url',
+    'delta source not checked': 'delta_source_not_checked',
+    'delta source not cited by fact': 'delta_source_not_cited_by_fact',
+    'delta fact requires new evidence': 'delta_fact_requires_new_evidence',
+    'delta metric requires new evidence': 'delta_metric_requires_new_evidence',
+    'expanded document too large': 'expanded_document_too_large',
 }
 _READINESS_REASONS = {
     'missing_evidenced_monitor_mapping', 'latest_financial_period_not_reconciled',
@@ -189,7 +197,7 @@ class ResearchUpdates:
             return previous[0]
         return base['as_of'] if base else None
 
-    def snapshot(self, company_ids=None, full=False, now=None):
+    def snapshot(self, company_ids=None, full=False, now=None, *, principal=None):
         ids = self.allowed_companies if company_ids is None else company_ids
         if (type(full) is not bool or not isinstance(ids,(list,tuple))
                 or any(not isinstance(cid,str) or cid not in self.allowed_companies for cid in ids)
@@ -210,33 +218,40 @@ class ResearchUpdates:
                             gaps=json.loads(check[3]) if check else [])
                 if full:
                     item['document'] = base['document'] if base else None
+                elif base:
+                    item['brief'] = brief(base['document'])
                 item['window_from'] = self._coverage_anchor(cid, base, item['covered_through'])
                 item['lookback_start'] = (_time(item['window_from'])-timedelta(days=7)).isoformat() if item['window_from'] else None
                 attempt = self.conn.execute("""SELECT i.status,i.error_code,r.as_of,r.created_at,
-                    json_extract(i.payload_json,'$.result'),i.receipt_json
+                    json_extract(i.payload_json,'$.result'),i.receipt_json,i.principal,i.run_id
                     FROM research_update_items i JOIN research_update_runs r USING(principal,run_id)
                     WHERE i.company_id=? ORDER BY i.id DESC LIMIT 1""", (cid,)).fetchone()
                 item['last_attempt'] = None
                 if attempt:
                     item['last_attempt'] = dict(status=attempt[0],error_code=attempt[1],as_of=attempt[2],
                                                 created_at=attempt[3],result=attempt[4])
+                    if principal is not None and principal == attempt[6]:
+                        item['last_attempt']['run_id'] = attempt[7]
                     receipt = json.loads(attempt[5]) if attempt[5] else {}
                     for key in ('committed','exported','coverage_complete','validation_code',
                                 'readiness_reasons','financial_review_links'):
                         if key in receipt:
                             item['last_attempt'][key] = receipt[key]
                 companies.append(item)
-        return dict(contract_version=1, allowed_companies=list(self.allowed_companies), companies=companies,
+        return dict(contract_version=1, server_time=_now(now), allowed_companies=list(self.allowed_companies), companies=companies,
                     research_standard={'document_schema_version':1,'sections':list(SECTIONS),'prediction_supported':False},
                     update_contract={
                         'required':['contract_version','run_id','as_of','items'],
+                        'item_required':['company_id','expected_base_hash','result','coverage','summary'],
                         'results':['UPDATE','NO_CHANGE','INCOMPLETE'],
                         'coverage_required':['from','through','complete','sources','gaps'],
+                        'coverage_sources':'List of {url,status} for URLs actually read or tried. status is ok or failed. Keep unresolved gaps in a list of strings.',
                         'expected_base_hash':'snapshot.hash; null only for absent baseline',
-                        'document':'required only for UPDATE; full research schema version 1',
+                        'document':'UPDATE requires exactly one of document (full schema 1) or delta (additions to an existing hash). Omit both for other results.',
+                        'delta':'Use sources and sections only, optionally financial_review for a new report. Each new source URL must be new and listed as ok in coverage.sources. Each new source id must support a new fact. Each added fact or metric must cite new evidence. sections maps section names to statements and/or metrics lists. Statements: kind, text, evidence_ids. No removals or identity edits. Server merges and validates the complete baseline.',
                         'partial_update':'Valid UPDATE documents may be saved with incomplete coverage; gaps and the original coverage anchor persist until complete coverage advances the watermark.',
                         'source_requirements':'Each document source requires id,url,title,published_at,available_at,ingested_at,locator. Times must be timezone-aware; published_at may be null; published_at<=available_at<=ingested_at<=server time and available_at<=document.as_of.',
-                        'metric_requirements':'Metric values must be integers or exact decimal strings, with period,unit,currency,basis and existing evidence_ids.',
+                        'metric_requirements':'Each metric requires name,value (integer or exact decimal string),period,unit,currency,basis and existing evidence_ids.',
                         'financial_review_requirements':'To preserve fundamental readiness, financial_review.source_id must exist and be cited by a financial_quality fact and a metric with period equal to financial_review.period; latest_available_checked must be true. Existing fundamental readiness cannot regress.',
                     })
 
@@ -257,14 +272,17 @@ class ResearchUpdates:
             seen = set()
             for item in items:
                 required = ('company_id','expected_base_hash','result','coverage','summary')
-                _keys(item, (*required,'document'), required)
+                _keys(item, (*required,'document','delta'), required)
                 cid = item['company_id']
                 if cid not in self.allowed_companies or cid in seen:
                     raise ValueError()
                 seen.add(cid)
-                if item['result'] not in ('UPDATE','NO_CHANGE','INCOMPLETE') or ('document' in item) != (item['result'] == 'UPDATE'):
+                if (item['result'] not in ('UPDATE','NO_CHANGE','INCOMPLETE')
+                        or len({'document','delta'}.intersection(item)) != int(item['result'] == 'UPDATE')):
                     raise ValueError()
                 digest = item['expected_base_hash']
+                if 'delta' in item and (not isinstance(item['delta'], dict) or digest is None):
+                    raise ValueError()
                 if digest is not None and (not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
                     raise ValueError()
                 if not isinstance(item['summary'], str) or len(item['summary']) > 20000:
@@ -335,7 +353,26 @@ class ResearchUpdates:
         cid = row[3]
         status, error = None, None
         details, readiness, changed = {}, None, False
-        if item['result'] == 'UPDATE':
+        base = None
+        try:
+            base = self.store.get_baseline(cid)
+        except Exception:
+            status, error = 'failed', 'baseline_read_failed'
+        matches = (base['content_hash'] if base else None) == item['expected_base_hash']
+        if status is None and 'delta' in item:
+            if not matches or not base:
+                status, error = 'conflict', 'base_hash_conflict'
+            else:
+                try:
+                    document = merge_delta(base['document'], item['delta'], row[6], item['coverage'])
+                    _bounded(document)
+                    if len(_json(document).encode()) > 4194304:
+                        raise ValueError('expanded document too large')
+                    item['document'] = document
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+                    status, error = 'failed', 'document_validation_failed'
+                    details = _validation_details(None, error=exc)
+        if status is None and item['result'] == 'UPDATE':
             try:
                 readiness = _validate(item['document'],now)
             except Exception as exc:
@@ -345,19 +382,18 @@ class ResearchUpdates:
                 status, error = 'failed', 'document_identity_mismatch'
             if status is None and _time(item['document']['as_of']) != _time(row[6]):
                 status, error = 'failed', 'document_cutoff_mismatch'
-        base = None
         if status is None:
             try:
-                base = self.store.get_baseline(cid)
                 changed = item['result']=='UPDATE' and (not base or semantic_hash(base['document']) != semantic_hash(item['document']))
             except Exception:
                 status, error = 'failed', 'baseline_read_failed'
-        matches = (base['content_hash'] if base else None) == item['expected_base_hash']
         stale = False
         if status is None and item['result']=='UPDATE' and base:
             stale = _time(item['document']['as_of']) < _time(base['as_of'])
         if (status is None and matches and item['result']=='UPDATE' and base
-                and base['readiness']['fundamental'] and not readiness['fundamental']):
+                and ((base['readiness']['fundamental'] and not readiness['fundamental'])
+                     or ('financial_review' in item.get('delta', {})
+                         and 'latest_financial_period_not_reconciled' in readiness['reasons']))):
             status, error = 'failed', 'research_readiness_regression'
             details = _validation_details(item['document'], readiness=readiness)
         if status is None and matches and not stale and changed and not row[7] and apply_enabled and before_apply:
@@ -380,7 +416,7 @@ class ResearchUpdates:
             previous = self.conn.execute('SELECT covered_through FROM research_update_checks WHERE company_id=?',(cid,)).fetchone()
             water = previous[0] if previous else None
             anchor = self._coverage_anchor(cid, base, water) or coverage['from']
-            complete = (coverage['complete'] and not coverage['gaps'] and bool(coverage['sources'])
+            complete = (item['result'] != 'INCOMPLETE' and coverage['complete'] and not coverage['gaps'] and bool(coverage['sources'])
                         and all(source['status']=='ok' for source in coverage['sources'])
                         and _time(coverage['from']) <= _time(anchor))
             gaps = coverage['gaps'] or ([] if complete else ['coverage_incomplete'])

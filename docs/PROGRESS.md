@@ -841,3 +841,10 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 实际 `tmp/portal-ops.py check dc1c638...` 核对当前订阅并集5只股票、6研究证券、5详情/99来源锚点、period标签、未登录隔离、多标签CSRF、原生Origin、退出和health/ready全部通过。本次不重跑各公司的专项更新核验，不能把对应false字段误读为新版研究提交失败；完整研究保护指纹已独立核对。
 - 实际 `node tmp/check-live-overview.cjs after` 使用Edge158.0.4370.45完成真实HTTPS登录、1440/390px概览、成员折叠/缺口展开、搜索、空结果、研究导航、390px详情与原生退出，均通过且无横向溢出/页面运行错误。root实际查看线上桌面/手机概览及详情截图，正文状态与已保存记录一致；仅保存ignored截图，不持久化cookie或打印凭证。
 - 实际 `tmp/release-v7-status.py dc1c638...` 于北京时间16:52验收：主库174698496字节，单份最新gzip备份37698467字节（约36MiB），双SHA/SQLite头/schema7通过；部署前旧恢复点已轮换、没有累积第二份。磁盘可用10286182400字节（约9.58GiB），VSCode仅Stable-fd90a6deb021003d28f232fd2199a70348aa3d28且维护timer active，journal512MiB/14天策略保持；监控和原环境开关未改。全部授权变更已完成，无待执行生产步骤。
+
+## 2026-12-29 三家公司增量更新修复
+
+- 对照云端任务历史、逐日报告及生产只读台账。12 月 21–25 日和 28 日六轮在平台显示 completed，历时约 28、9、29、33、25、32 秒，服务器没有本轮新增请求。不能把这些未提交归为数据库拒绝，也没有证据指向硬性超时或额度耗尽。29 日原任务已提交三项，兆易创新 v6→v7 保存导出成功，阿里巴巴 v7 和中芯国际 v6 记录未完成检查。12 月 2 日的备份错误与本次无提交分开处理。
+- 实际执行 `.venv/Scripts/python.exe tmp/dec28-audit.py capture`，生产 schema 7 完整性、外键及旧版导出匹配通过。经授权的研究连接读取三家摘要和逐家全文，旧合同要求每次 UPDATE 重传全文，旧任务还要求按覆盖时间串行查完整基线、检索、提交并等导出。三份当前文档共约 20.8 万字符。该流程增加了处理负担，平台没有提供提前停止的内部原因。
+- 添加受限证据增量、简短快照及同身份回执恢复。服务端以固定旧版本合并后执行完整校验，保留备份、乐观锁、幂等、导出及独立覆盖水位。未修改权限、监控、数据结构或投递。任务正文改为核验单家公司后立即提交，再集中跟踪回执，指定可信同本回退和缺失链接。
+- 实际执行 `.venv/Scripts/python.exe -m pytest -q tests/test_research_updates.py tests/test_research_update_worker.py tests/test_research_http.py tests/test_research_mcp.py` 为 95 passed、1 skipped。完整 `.venv/Scripts/python.exe -m pytest -q` 为 993 passed、10 skipped，耗时 187 秒，跳过项涉及 Linux 行为或本机不允许的符号链接。发布、任务原位更新、生产三份材料的保存导出和下次定时运行另行验收。

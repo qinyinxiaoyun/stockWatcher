@@ -148,6 +148,36 @@ def test_real_mcp_update_roundtrip(oauth):
         snap=tool_payload(rpc(client,sign(),'tools/call',{'name':'research_get_snapshot','arguments':{'company_ids':['gigadevice'],'full':True}}))
         assert snap['companies'][0]['document']==document
 
+        # Daily clients need only the brief, a new source, and a fact. Test the
+        # actual SDK boundary, including caller-scoped recovery of a lost run ID.
+        def invoke_tool(name, **arguments):
+            return tool_payload(rpc(client, sign(), 'tools/call', dict(name=name, arguments=arguments)))
+
+        brief = invoke_tool('research_get_snapshot', company_ids=['gigadevice'])['companies'][0]
+        assert brief['last_attempt']['run_id'] == 'mcp-roundtrip'
+        assert 'document' not in brief and brief['brief']['source_count'] == 0
+        source = dict(id='repurchase', title='Repurchase return', url='https://example.org/return',
+                      published_at=None, available_at=stamp, ingested_at=stamp, locator='p.1')
+        fact = dict(kind='fact', text='Repurchase disclosed', evidence_ids=['repurchase'])
+        delta = dict(sources=[source], sections={'governance': {'statements': [fact]}})
+        coverage = {'from': stamp, 'through': stamp, 'complete': False, 'gaps': ['Issuer IR pending'],
+                    'sources': [{'url': source['url'], 'status': 'ok'}]}
+        update = dict(company_id='gigadevice', expected_base_hash=brief['hash'], result='UPDATE',
+                      coverage=coverage, summary='New filing', delta=delta)
+        incremental = dict(contract_version=1, run_id='mcp-delta', as_of=stamp, items=[update])
+        assert invoke_tool('research_submit_update', payload=incremental)['status'] == 'queued'
+        conn = connect(settings.database_path)
+        try:
+            assert ResearchUpdates(conn).process_one(apply_enabled=True, exporter=lambda cid: None)
+        finally:
+            conn.close()
+        latest = invoke_tool('research_get_snapshot', company_ids=['gigadevice'])['companies'][0]
+        assert latest['brief']['recent_facts']['governance'] == fact['text']
+        assert latest['last_attempt']['run_id'] == 'mcp-delta'
+        saved = invoke_tool('research_get_run_status', run_id=latest['last_attempt']['run_id'])['items'][0]
+        assert saved['committed'] and saved['exported'] and not saved['coverage_complete']
+        assert latest['version'] == 2 and latest['hash'] == saved['new_hash']
+
 
 def test_mcp_partial_update_exports_missing_link_and_later_repairs_coverage(oauth, tmp_path):
     """A missing original must not discard verified changes or skip its old window."""

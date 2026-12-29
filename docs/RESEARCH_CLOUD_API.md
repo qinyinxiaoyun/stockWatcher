@@ -40,7 +40,7 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 | 层级 | 字段 |
 | --- | --- |
 | 顶层 | `contract_version=1`、`run_id`、`as_of`、`items`。 |
-| 每家公司 | `company_id`、`expected_base_hash`、`result`、`coverage`、`summary`；仅UPDATE必须附 `document`。 |
+| 每家公司 | `company_id`、`expected_base_hash`、`result`、`coverage`、`summary`。UPDATE 必须在 `document` 和 `delta` 中选择一个，其他结果省略两者。 |
 | coverage | `from`、`through`、`complete`（布尔）、`sources`（`url`及`status=ok/failed`）、`gaps`（文本数组）。 |
 
 `run_id` 为1—100字符ASCII标识（首字母/数字，其后可用字母数字及`_.:-`），同一次请求重试沿用；同身份/编号但内容不同返回409。`expected_base_hash` 使用快照的 `hash`，不是semantic_hash；只有基线不存在时允许null。任务按公司独立提交，支持部分成功。
@@ -48,6 +48,32 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 `as_of`、coverage时间等使用带时区ISO8601。满足 `from <= through <= as_of <= 服务器当前时间`；UPDATE研究文档 `as_of` 必须等于顶层截止。document沿用现有schema1完整十部分格式、精确财务值/证据引用/时间顺序和能力限制。文档校验失败仅该公司失败，整体JSON/合同畸形则拒绝整个请求。
 
 UPDATE保存前在短事务再次检查旧hash。旧指纹不匹配返回conflict，须读取新快照重新研究，不可强制覆盖。既有 `fundamental=true` 的基线仍有就绪防退化校验，部分覆盖更新也要满足该条件。结构和就绪校验通过后，云端仍须按 [研究标准](RESEARCH_BASELINE.md) 对事实与研究结论负责。
+
+### 按已核实证据追加
+
+合同版本保持 1。默认快照的 `server_time` 可用于固定本轮截止。每家公司已有基线时返回 `brief`，包含当前财务复核、证据数、最后追加的六项来源和四个章节的近期事实摘录。摘录有长度限制，不能替代原文。需要更正或判断是否重复时单独取该公司 `full=true`。原有完整文档更新方式仍可用。
+
+仅追加时用快照 `hash` 和下列结构的 `delta`。示例中的来源、日期和事实仅作格式说明，实际必须逐项核验。
+
+```json
+{
+  "sources": [{
+    "id": "return_01", "url": "https://example.org/return.pdf",
+    "title": "股份变动表", "published_at": null,
+    "available_at": "2026-12-01T23:59:59+08:00",
+    "ingested_at": "2026-12-02T04:58:00+08:00", "locator": "第 2 页，公告仅注明日期"
+  }],
+  "sections": {
+    "governance": {
+      "statements": [{"kind": "fact", "text": "期末库存股为零。", "evidence_ids": ["return_01"]}]
+    }
+  }
+}
+```
+
+每个新增 URL 都要原样列入 `coverage.sources` 并标 `ok`。来源 ID 必须唯一，网址去掉片段后不能与旧来源或同包重复。每个新来源至少被一条新增事实引用，每条新增事实及指标都要引用新增来源。滚动页面优先找当期独立原件，需复用旧地址时核对完整文档。跨站同本由研究任务按发行人、公告号和期间识别，避免重复计算。
+
+只允许向已有章节追加 `statements` 和 `metrics`，新财报可同时提交 `financial_review`。缺少对应事实或同期间指标时禁止切换。worker 在匹配的旧版本上生成完整候选，更新截止，保留公司身份、历史资料、假设及监控映射。合并后再次执行结构、4 MiB 大小、全文、就绪和版本检查，沿用备份与原子导出流程。该路径不创建新定时任务或修改数据库结构。
 
 ### 文档与财务复核关联
 
@@ -87,7 +113,7 @@ UPDATE以当前完整基线为基础保留仍有效内容，追加有证据的�
 
 状态包括 queued、running、validated、no_change、incomplete、conflict、failed、committed_export_pending、completed；混合终态可为partial_success。保存与待导出回执同事务提交，导出失败固定60秒退避重试，不重复增版。网页直接读DB，因此可能出现数据库已更新但导出待重试。
 
-`completed` 表示内容已保存及导出，覆盖情况由 `coverage_complete/covered_through/gaps` 单独报告。内容相同的UPDATE按无内容变化处理，部分覆盖仍保留缺口。每轮先恢复已知待结束回执，再按成功水位和具体财报/公告缺口逐家公司完成读取、核验、提交、回查和快照确认。`items` 可仅含一家，其他公司的失败不阻塞其结果。快照和排队回执都是执行中的步骤，保存验收以真实终态及新快照为准。
+`completed` 表示内容已保存及导出，覆盖情况由 `coverage_complete/covered_through/gaps` 单独报告。内容相同的 UPDATE 按无内容变化处理，部分覆盖仍保留缺口。每轮恢复未结束回执，核完一家即单独提交，依次处理其余公司后集中回查和比对快照。旧缺口、单家公司排队和导出等待均不阻塞其他公司。INCOMPLETE 的覆盖标志始终为假。
 
 ### 分阶段诊断
 
@@ -105,7 +131,7 @@ UPDATE以当前完整基线为基础保留仍有效内容，追加有证据的�
 | `invalid_document` | 追加保存阶段校验失败，按安全诊断核对文档。 |
 | `export_failed` | 数据库已保存，按原编号等待导出重试并核查持久目录。 |
 
-公共快照的 `last_attempt` 仅提供结果、状态、错误码、材料截止、尝试时间、提交/导出标记及安全诊断，不含调用主体、运行编号或请求正文。运行编号和该主体的完整回执仍由 `get_run_status` 按调用身份隔离。诊断只返回受约束的校验码、就绪原因和关联检查结果，不返回原始异常或敏感文档内容。旧回执的 `validation_or_backup_failed` 可能缺少阶段明细，需要结合当时提交文档和只读诊断复核。
+`last_attempt` 提供结果、状态、错误码、材料截止、尝试时间、保存及导出标记和安全诊断。仅当已认证调用身份与该条尝试一致时，快照额外返回其 `run_id`，可据此通过 `research_get_run_status` 恢复查询。其他身份无法取得编号和回执。快照不含调用身份或请求正文。诊断只返回受约束的校验码、就绪原因和关联检查结果。旧回执的 `validation_or_backup_failed` 可能缺少阶段明细，需要结合当时提交文档和只读诊断复核。
 
 待处理项及历史回执可能缺少新诊断或覆盖字段，无历史尝试时 `last_attempt` 可为空。调用方按实际状态和已有字段处理，保存或覆盖结论由处理后的回执及最新快照确认。
 
