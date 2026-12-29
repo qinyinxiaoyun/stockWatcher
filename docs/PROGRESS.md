@@ -860,3 +860,10 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 使用 `tmp/dec29-context-check.py detail` 在离线副本模拟 9 个相关主题的入库前后新闻。原路径版本选择正确，但固定四章、同分偏向旧记录，9 个主题无一选到本轮新增来源。修正后 9 个主题均在实际分析提示词中选到对应证据，原时点新闻均保留旧版，紧凑 JSON 为 9432–15449 字节。只测输入，未调用真实模型或向用户投递。未改变新闻采集、等级、投递、预算或权限。
 - 相关回归 `.venv/Scripts/python.exe -m pytest -q tests/test_research_analysis.py tests/test_research_updates.py tests/test_research_update_worker.py tests/test_research_mcp.py tests/test_research_http.py` 为 129 passed、1 skipped。
 - 完整离线回归 `.venv/Scripts/python.exe -m pytest -q` 为 1006 passed、10 skipped，耗时 184.09 秒。Linux 及线上摘录验收另记。
+
+## 2026-12-29 摘录发布和历史章程补核
+
+- 摘录修复已推送至 `d61517118ce3b6dce828ad30b03252a0bc821e83`。[发布工作流](https://github.com/qinyinxiaoyun/stockWatcher/actions/runs/52465443344) 测试、镜像和部署均成功，Linux 实际 1017 passed in 90.44s。执行 `tmp/sync-research-gateway-image.py sync d615171…`、`tmp/dec28-audit.py context d615171…`，三个进程健康且使用同一镜像，完整研究、表结构、环境和用户配置与上次研究提交后比对一致。首次重新验收网页时遇到 URLError，重试通过。
+- 找到港交所 2024 年 8 月 28 日三份[提名](https://www.hkexnews.hk/listedco/listconews/sehk/2024/0828/2024082800073.pdf)、[薪酬](https://www.hkexnews.hk/listedco/listconews/sehk/2024/0828/2024082800071.pdf)、[审计](https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0828/2024082800067.pdf)章程，分别与 2026 年 8 月 19 日修订、12 月 16 日披露的文本对照。补录技能矩阵、委员会自评频次及保留职责。未从条文推断实际审计减少或新增授股。通过 `tmp/dec29-rehearse.py charters` 后单独提交阿里巴巴 `research-20261229-alibaba-charter-comparison-v1`，北京时间 15:07 保存 v8→v9，40 个来源。查询终态及全文均与预期一致，旧章程缺失已解决，保留其余资料缺口。
+- 实际以项目 Python 3.12 执行 `tmp/dec28-audit.py charters d615171…`、`tmp/release-v7-status.py d615171…`、`tmp/portal-ops.py check d615171… --dec29 --charters`、`tmp/dec29-live-context.py d615171… charters`。最终为兆易 v8、阿里 v9、中芯 v7，三家终态均 completed 且保存、导出双真。发布与研究提交合计增加 23 个来源、32 段陈述。5 个网页共 135 个来源锚点，三家公司新增证据、结论、缺口及版本全部匹配。数据库完整、旧版本保留、无排队项，单一备份校验通过。
+- 在已发布 worker 内以 SQLite 只读连接对 10 个离线示例的事件前后共 20 个时点进行验证。先前事件保留旧基线，后续事件的新证据均进入正式提示词，最大研究摘录 15952 字节，零数据库写入。没有发起付费推理或真实投递。原定时任务正文与已保存版本一致，下次计划北京时间 12 月 30 日 05:00，实际定时提交结果待该轮回查。
