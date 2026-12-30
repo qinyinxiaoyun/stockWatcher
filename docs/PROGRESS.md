@@ -885,3 +885,8 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 执行 `tmp/dec30-rehearse.py live-time` 按实际收件时刻重算，三个内容指纹完全一致。执行 `tmp/dec28-audit.py after30 fc3f846…`、`tmp/release-v7-status.py fc3f846…`，历史版本未变，持久导出一致，队列无挂起，单份备份双哈希一致。完整覆盖仍为兆易 12 月 1 日晚，另外两家 11 月 11 日凌晨，行业与监管窗口等未完成。
 - 旧的通用网页验收工具含本次不需要的管理员配置能力，复制脚本时被自动审批拦截。未改动登录设置。改用 `tmp/dec30-live-context.py fc3f846…` 在生产只读连接内生成详情页，检查 3 份档案的 121 个来源锚点、全部陈述、最近收件、缺口及导出标记。10 组示例前后共 20 个时点选版正常，最大摘录 15866 字节，未调用付费模型、未真实投递。未用管理员凭据重新登录浏览器。
 - 原任务 `Automation_532af7615fa0819195d8f04b69954f17` 已用简式正文替换，1670→926 字符，回读与仓库正文一致。名称、环境、连接、启用状态、时区和工作日 05:00 计划均保持原值。12 月 31 日实跑验收另记。
+
+## 2026-12-30 兆易 MCU 同业交叉验证
+
+- 继续核对 [意法 12 月 10 日说明](https://newsroom.st.com/media-center/press-item.html/stm32-pioneering-the-convergence-era-2026.html)、[新唐三季度说明会](https://www.nuvoton.com/news/news/all/TSNuvotonNews-000645/)及 [11 月收入](https://www.nuvoton.com/about-nuvoton/investors/financial-information/monthly-revenue/2026/index.html)。把本地交付、工具复用作为国产替代的竞争条件，并标明华邦合并收入已含新唐，新唐含服务器、电池管理等产品，不可重复加总或把其全部收入当成 MCU 销量。中芯 12 月 29 日转载附件的股数与港交所原件一致，仍未取得上交所该条直链，未再次增版。
+- 项目 Python 3.12 运行 `tmp/dec30-peer.py` 通过。研究连接提交 `research-20261230-gigadevice-mcu-comparison-v1`，北京时间 10:06:39 兆易 v9→v10，保存和导出均成功。按回执、全文与模拟结果三方比对通过。执行 `tmp/dec28-audit.py peers30 fc3f846…`、`tmp/dec30-live-context.py fc3f846… peers` 和 `tmp/release-v7-status.py fc3f846…`，三家依次为 v10、v10、v8，共 124 个来源锚点，生产数据库查询只读，13 组新闻的更新前后检查通过，最大摘录 15867 字节。备份仅一份且校验有效。仍保留历史资料缺口，下次实际定时提交另验。
