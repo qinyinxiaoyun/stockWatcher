@@ -876,3 +876,12 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 重新核对兆易 12 月 29 日五份港交所披露、阿里四份 Form 4 发行人同本、中芯 11 月说明会后半段与华虹业绩。中芯 12 月 29 日境内转载同 28 日港交所原件，未重复计入。独立 IR 入口和境内原件仍缺，未推算 SEC 受理秒级时点。用项目 Python 3.12 执行 `tmp/dec30-rehearse.py`，三份离线稿共 11 条新增来源及 19 段陈述，覆盖增量、单家公司简式与完整文档，重放、历史、备份、JSON 和 Markdown 均正常。正式写入和网页验证另记。
 - 最初新闻抽查 10 例中，Form 4 标题误选旧章程，泛指晶圆代工同业的测试未选到新增的华虹证据。加入表单编号识别、保留同来源同节的解释，并明确华虹材料的同业身份和日期。用 `tmp/dec30-context-check.py` 和 `tmp/dec29-context-check.py` 在临时库重验 10+9 例前后时点。全部匹配相应证据与历史版本且摘录不超过 16000 字节。未发起真实模型调用或投递。
 - 专项命令 `./.venv/Scripts/python.exe -m pytest -q tests/test_research_updates.py tests/test_research_mcp.py tests/test_research_http.py tests/test_research_update_worker.py tests/test_research_analysis.py tests/test_dashboard_data.py tests/test_dashboard_views.py` 为 185 passed、1 skipped。首次全量 1035 passed、10 skipped。最终 `./.venv/Scripts/python.exe -m pytest -q` 为 1037 passed、10 skipped in 164.81s，跳过项均涉及 Linux 或符号链接。
+
+## 2026-12-30 三家公司正式保存与原任务切换
+
+- GitHub 主分支发布 `fc3f846826f0f757f6fcdd69844c8035c0c1d5ca`。[工作流](https://github.com/qinyinxiaoyun/stockWatcher/actions/runs/52655296245) 中 Linux 全部 1047 项测试通过（79.16s），构建及部署完成。执行 `tmp/sync-research-gateway-image.py sync fc3f846…`、`tmp/dec28-audit.py release30 fc3f846…`。三进程镜像一致，配置、权限、历史研究和 schema 7 均未因部署改变。通过原研究连接确认简式字段、日期和版本。
+- 原定时任务昨晚之后的新增材料人工补核。用已认证的 `research_submit_update` 依次单独提交，再用 `research_get_run_status` 查询终态、`research_get_snapshot` 分公司核对全文。北京时间 09:40:39 至 09:41:04，三份独立回执均已保存、已导出、版本指纹与全文一致。
+- 兆易创新 v8→v9，50 条来源，`research-20261230-gigadevice-primary-v1`。核对[行动方案](https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1229/2026122900980_c.pdf)中股东回报、全新研发流片目标及风险提示、资金安排和容量分化。阿里巴巴 v9→v10，44 条来源，`daily-alibaba-61a6c24df70b5c2dcefb1a2cf8eefb6d`。通过简式核对发行人 IR 的四份 Form 4，普通股归属 82,418 股，缴税卖出 38,286 股。实际将相同请求再发一次，返回原终态，未产生新版本。中芯国际 v7→v8，27 条来源，`research-20261230-smic-primary-v1`。补核[三季度业绩说明会](https://sns.sseinfo.com/resources/images/upload/202611/202611171710017158518233.pdf)第 4–6 页与华虹可比口径，修订来源定位，未重复计数沪港股本。
+- 执行 `tmp/dec30-rehearse.py live-time` 按实际收件时刻重算，三个内容指纹完全一致。执行 `tmp/dec28-audit.py after30 fc3f846…`、`tmp/release-v7-status.py fc3f846…`，历史版本未变，持久导出一致，队列无挂起，单份备份双哈希一致。完整覆盖仍为兆易 12 月 1 日晚，另外两家 11 月 11 日凌晨，行业与监管窗口等未完成。
+- 旧的通用网页验收工具含本次不需要的管理员配置能力，复制脚本时被自动审批拦截。未改动登录设置。改用 `tmp/dec30-live-context.py fc3f846…` 在生产只读连接内生成详情页，检查 3 份档案的 121 个来源锚点、全部陈述、最近收件、缺口及导出标记。10 组示例前后共 20 个时点选版正常，最大摘录 15866 字节，未调用付费模型、未真实投递。未用管理员凭据重新登录浏览器。
+- 原任务 `Automation_532af7615fa0819195d8f04b69954f17` 已用简式正文替换，1670→926 字符，回读与仓库正文一致。名称、环境、连接、启用状态、时区和工作日 05:00 计划均保持原值。12 月 31 日实跑验收另记。
