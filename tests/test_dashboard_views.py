@@ -116,3 +116,14 @@ def test_current_update_historical_label_and_escape():
     assert '待恢复导出' in page
     assert '&lt;script&gt;attack&lt;/script&gt;' in page
     assert '<script>attack</script>' not in page
+
+
+def test_daily_check_is_distinct_from_baseline_publication():
+    from stock_watch.dashboard_views import render_stock
+    for kind, explanation in [('missing', '已记录缺失链接'), ('checked', '所查材料未发现实质变化')]:
+        state = dict(task_status='incomplete', last_submitted='2026-11-03T00:00:00Z',
+                     daily_kind=kind, coverage_complete=False, export_status='not_required')
+        page = render_stock(dict(name='Example', symbol='US:EX', research=dict(current_update=state)))
+        assert '最近收到提交：2026-11-03 08:00 北京时间' in page
+        assert explanation in page and '本次无需导出' in page
+        assert '仍有资料待补核' in page and '已导出' not in page

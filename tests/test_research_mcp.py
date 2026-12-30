@@ -178,6 +178,23 @@ def test_real_mcp_update_roundtrip(oauth):
         assert saved['committed'] and saved['exported'] and not saved['coverage_complete']
         assert latest['version'] == 2 and latest['hash'] == saved['new_hash']
 
+        # Exercise the abbreviated form through the same authenticated write scope.
+        daily = dict(daily=latest['daily_key'], url='https://example.org/resolution',
+                     title='Resolution', locator='Table 1', section='governance',
+                     fact='Authorization was renewed.', analysis='Execution still requires confirmation.')
+        accepted = invoke_tool('research_submit_update', payload=daily)
+        assert accepted['status'] == 'queued'
+        conn = connect(settings.database_path)
+        try:
+            assert ResearchUpdates(conn).process_one(apply_enabled=True, exporter=lambda cid: None)
+        finally:
+            conn.close()
+        receipt = invoke_tool('research_get_run_status', run_id=accepted['run_id'])
+        assert receipt == invoke_tool('research_submit_update', payload=daily)
+        assert receipt['items'][0]['check_recorded'] and receipt['items'][0]['new_version'] == 3
+        assert receipt['items'][0]['gaps'] == ['Issuer IR pending']
+        assert not receipt['items'][0]['coverage_complete']
+
 
 def test_mcp_partial_update_exports_missing_link_and_later_repairs_coverage(oauth, tmp_path):
     """A missing original must not discard verified changes or skip its old window."""

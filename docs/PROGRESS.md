@@ -867,3 +867,12 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 找到港交所 2024 年 8 月 28 日三份[提名](https://www.hkexnews.hk/listedco/listconews/sehk/2024/0828/2024082800073.pdf)、[薪酬](https://www.hkexnews.hk/listedco/listconews/sehk/2024/0828/2024082800071.pdf)、[审计](https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0828/2024082800067.pdf)章程，分别与 2026 年 8 月 19 日修订、12 月 16 日披露的文本对照。补录技能矩阵、委员会自评频次及保留职责。未从条文推断实际审计减少或新增授股。通过 `tmp/dec29-rehearse.py charters` 后单独提交阿里巴巴 `research-20261229-alibaba-charter-comparison-v1`，北京时间 15:07 保存 v8→v9，40 个来源。查询终态及全文均与预期一致，旧章程缺失已解决，保留其余资料缺口。
 - 实际以项目 Python 3.12 执行 `tmp/dec28-audit.py charters d615171…`、`tmp/release-v7-status.py d615171…`、`tmp/portal-ops.py check d615171… --dec29 --charters`、`tmp/dec29-live-context.py d615171… charters`。最终为兆易 v8、阿里 v9、中芯 v7，三家终态均 completed 且保存、导出双真。发布与研究提交合计增加 23 个来源、32 段陈述。5 个网页共 135 个来源锚点，三家公司新增证据、结论、缺口及版本全部匹配。数据库完整、旧版本保留、无排队项，单一备份校验通过。
 - 在已发布 worker 内以 SQLite 只读连接对 10 个离线示例的事件前后共 20 个时点进行验证。先前事件保留旧基线，后续事件的新证据均进入正式提示词，最大研究摘录 15952 字节，零数据库写入。没有发起付费推理或真实投递。原定时任务正文与已保存版本一致，下次计划北京时间 12 月 30 日 05:00，实际定时提交结果待该轮回查。
+
+## 2026-12-30 定时漏交复盘与单家公司提交修复
+
+- 原任务北京时间 04:58:10–04:58:49 约 39 秒后标记完成。回读报告明确为提交 0/3，服务器快照和只读队列台账也没有本轮编号。上次三家公司已发布的版本仍为 v8、v9、v7。上次更换提示词后，内容仍要求先查三家，加上整套提交字段，实际出现查完线索就汇报的情况。证据能定位到提交前结束，未取得平台内部停止原因。没有证据证明该轮发生接口拒写、数据库故障、硬性超时或预算耗尽。
+- 通过原有 `research_submit_update` 增加单家公司简式。根据认证身份、当天快照键及原请求生成可重试编号。读当前版本取得指纹，仍在 worker 写前比较。事实与判断分存并带出处，保留全文校验、备份和导出。重复正文、已知网址、失效版本及未来日期均有校验。检查、缺失和新增资料分开记录，简式只允许部分核验，提交时继承最新历史缺口。增加最近收件时间及缺失链接、已查无新变化的网页标签。无新增触发器、外部抓取或权限。
+- 任务正文调整为逐家查原文后提交，再查下一家，按返回编号回查，最后只报三行。完整核查、财报更新、纠错和关闭旧缺口保留原合同。正式任务需待网关同版后再切换。
+- 重新核对兆易 12 月 29 日五份港交所披露、阿里四份 Form 4 发行人同本、中芯 11 月说明会后半段与华虹业绩。中芯 12 月 29 日境内转载同 28 日港交所原件，未重复计入。独立 IR 入口和境内原件仍缺，未推算 SEC 受理秒级时点。用项目 Python 3.12 执行 `tmp/dec30-rehearse.py`，三份离线稿共 11 条新增来源及 19 段陈述，覆盖增量、单家公司简式与完整文档，重放、历史、备份、JSON 和 Markdown 均正常。正式写入和网页验证另记。
+- 最初新闻抽查 10 例中，Form 4 标题误选旧章程，泛指晶圆代工同业的测试未选到新增的华虹证据。加入表单编号识别、保留同来源同节的解释，并明确华虹材料的同业身份和日期。用 `tmp/dec30-context-check.py` 和 `tmp/dec29-context-check.py` 在临时库重验 10+9 例前后时点。全部匹配相应证据与历史版本且摘录不超过 16000 字节。未发起真实模型调用或投递。
+- 专项命令 `./.venv/Scripts/python.exe -m pytest -q tests/test_research_updates.py tests/test_research_mcp.py tests/test_research_http.py tests/test_research_update_worker.py tests/test_research_analysis.py tests/test_dashboard_data.py tests/test_dashboard_views.py` 为 185 passed、1 skipped。首次全量 1035 passed、10 skipped。最终 `./.venv/Scripts/python.exe -m pytest -q` 为 1037 passed、10 skipped in 164.81s，跳过项均涉及 Linux 或符号链接。

@@ -150,10 +150,16 @@ def test_current_update_projection_omits_private_queue_fields(archive):
     data = load_stock(settings, 'HK:00001')
     current = data['research']['current_update']
     assert current['last_checked'] == NOW
+    assert current['last_submitted'] == NOW
     assert current['covered_through'] == NOW
     assert current['export_status'] == 'pending'
     assert 'private-principal' not in json.dumps(data)
     assert 'PRIVATE PAYLOAD' not in json.dumps(data)
+    assert 'run-secret' not in json.dumps(data)
+    conn.execute("UPDATE research_update_items SET status='incomplete',receipt_json=?",
+                 (json.dumps(dict(daily_kind='checked', check_recorded=True)),))
+    conn.commit()
+    assert load_stock(settings, 'HK:00001')['research']['current_update']['daily_kind'] == 'checked'
     conn.execute('DROP TABLE research_update_checks')
     conn.execute('DROP TABLE research_update_items')
     conn.execute('DROP TABLE research_update_runs')

@@ -187,11 +187,16 @@ def render_stock(view, csrf_token=''):
         body += '<section class="card"><h2>当前检查与导出状态</h2>'
         if r.get('historical'):
             body += '<p class="muted">以下为当前运行状态，不代表所选历史版本当时的检查结果。</p>'
-        for key, label in [('last_checked','最近检查'),('last_updated','最近实质更新'),('covered_through','覆盖水位')]:
+        for key, label in [('last_submitted','最近收到提交'),('last_checked','最近检查'),
+                           ('last_updated','最近实质更新'),('covered_through','覆盖水位')]:
             body += '<p>'+label+'：'+e(local_time(update.get(key)))+'</p>'
         statuses = {'queued':'等待处理','running':'处理中','completed':'已完成','validated':'仅校验',
                     'no_change':'无实质变化','incomplete':'材料不完整','conflict':'版本冲突','failed':'处理失败',
                     'committed_export_pending':'已入库，等待导出'}
+        if update.get('daily_kind') == 'checked':
+            statuses['incomplete'] = '已记录本次核查，所查材料未发现实质变化'
+        elif update.get('daily_kind') == 'missing':
+            statuses['incomplete'] = '已记录缺失链接，原文待核'
         body += '<p>最近任务状态：'+e(statuses.get(update.get('task_status'), '暂无任务'))+'</p>'
         body += '<p>导出状态：'+e({'exported':'已导出','pending':'待恢复导出','not_required':'本次无需导出'}.get(update.get('export_status'),'暂无记录'))+'</p>'
         if update.get('coverage_complete') is False:

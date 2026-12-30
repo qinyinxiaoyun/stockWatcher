@@ -31,19 +31,23 @@ _GROUPS = (
     r"云|AI|算力|电商|补贴|cloud|commerce",
 )
 _PATTERNS = tuple(re.compile(p, re.I) for p in _GROUPS)
+_FILING = re.compile(r"(?<![a-z0-9])form\s*([0-9]{1,3}(?:-?[a-z])?)(?:/a)?(?![a-z0-9])", re.I)
 _GENERIC_TERMS = frozenset(("公司", "集团", "发布", "公告", "报告", "表示", "最新", "变化", "情况",
                             "相关", "市场", "影响", "进展", "关于", "业务", "同比", "环比", "消息"))
 
 
 def _terms(text):
     """Consecutive Chinese character pairs and whole product names/acronyms."""
+    forms = {'form:' + name.casefold().replace('-', '') for name in _FILING.findall(text)}
+    if forms:
+        text = _FILING.sub(' ', text)
     words = re.findall(r"(?<![a-z0-9])[a-z][a-z0-9]{1,31}(?![a-z0-9])", text.casefold())
     # Treasury shares (库存股) are distinct from product inventories (库存).
     if "库存股" in text:
         words.append("库存股")
         text = text.replace("库存股", " ")
     pairs = re.findall(r"(?=([\u3400-\u9fff]{2}))", text.replace("的", " ").replace("与", " "))
-    return (set(words) | set(pairs)) - _GENERIC_TERMS
+    return (set(words) | set(pairs) | forms) - _GENERIC_TERMS
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ class _Passage:
 def _statements(doc, title, summary, groups, source_times):
     """Keep topic matches alongside core business and risk context."""
     headline = _terms(title[:256])
+    filing_names = {word for word in headline if word.startswith('form:')}
     query = headline | _terms(summary[:512])
     frequency = Counter()
     ranked = []
@@ -83,7 +88,8 @@ def _statements(doc, title, summary, groups, source_times):
     # public availability, never ingestion time or list position, to break ties.
     def rank(row):
         score = weight(row.terms) + row.topical
-        return (score, bool(row.available), row.available) if score else (0, False, None)
+        return (bool(row.terms & filing_names), score, bool(score and row.available),
+                row.available if score else None)
 
     ranked.sort(key=rank, reverse=True)
     selected = []
@@ -96,8 +102,11 @@ def _statements(doc, title, summary, groups, source_times):
         threshold = weight(anchor) / 2
         # A short update may repeat just the two key terms of a longer
         # headline. Require both when that is its entire match.
-        related = [row for row in matches if weight(anchor & row.terms) >= threshold
-                   or (row.section == matches[0].section and len(row.terms) >= 2 and row.terms <= anchor)]
+        if anchor & filing_names:
+            related = [row for row in matches if row.terms & filing_names & anchor]
+        else:
+            related = [row for row in matches if weight(anchor & row.terms) >= threshold
+                       or (row.section == matches[0].section and len(row.terms) >= 2 and row.terms <= anchor)]
         facts = [row for row in related if row.statement['kind'] == 'fact']
         latest = max(facts or related, key=lambda row: row.available)
         if latest is not selected[0]:
@@ -111,6 +120,14 @@ def _statements(doc, title, summary, groups, source_times):
                            and refs.intersection(row.statement['evidence_ids'])), None)
             if caveat:
                 selected.append(caveat)
+            elif latest.statement['kind'] == 'fact':
+                # A daily submission stores the interpretation as a separate
+                # statement. Keep its qualifications next to the reported fact.
+                interpretations = [row for row in ranked if row.section == latest.section
+                                   and row.statement['kind'] == 'inference'
+                                   and set(row.statement['evidence_ids']) == refs]
+                if interpretations and (len(interpretations) == 1 or interpretations[0].terms):
+                    selected.append(interpretations[0])
     for name in ('business_model', 'risks', 'earnings_drivers', 'industry_cycle'):
         if not any(row.section == name for row in selected):
             best = next((row for row in ranked if row.section == name), None)

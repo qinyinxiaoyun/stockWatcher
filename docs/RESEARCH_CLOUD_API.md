@@ -49,6 +49,30 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 
 UPDATE保存前在短事务再次检查旧hash。旧指纹不匹配返回conflict，须读取新快照重新研究，不可强制覆盖。既有 `fundamental=true` 的基线仍有就绪防退化校验，部分覆盖更新也要满足该条件。结构和就绪校验通过后，云端仍须按 [研究标准](RESEARCH_BASELINE.md) 对事实与研究结论负责。
 
+### 日常单家公司提交
+
+已有基线的公司在快照中返回 `daily_key`，包含公司、不可变版本及北京时间日期。使用原有写权限和提交工具，直接传下面三种 `payload` 之一。以下使用示例网址和示意文字。实际提交必须先核实对应材料。
+
+```json
+{"daily":"gigadevice.8.20261230","url":"https://example.org/announcement","title":"文件名称","locator":"第 2 页表 1","section":"governance","fact":"带日期、单位和口径的事实","analysis":"对原假设的影响及如何验证"}
+```
+
+```json
+{"daily":"smic.7.20261230","url":"https://example.org/list","checked":"境内外公告属于同一事件，期末股数一致"}
+```
+
+```json
+{"daily":"alibaba.9.20261230","url":"https://example.org/filing","missing":"缺失链接，交易所与公司官网均未取得原件，表下注释待核"}
+```
+
+第一种的 `section` 必须取自 `research_standard.sections`。同一事实若有多份互相印证的原文，可在 `also` 中附加最多七组 `url/title/locator`。每份来源可选填已核实且含时区的 `published_at`，否则置空。以首次收件时刻作为本次截止和保守可得时间。服务端不访问所填网址。云端负责核实原件和事实，服务端将材料转换成受限增量，并走原有的版本比较、文档校验、备份、保存和导出流程。
+
+返回 `invalid_daily_fields` 时检查是否混用三种格式或缺少必填文本。网址、时间、章节和附加来源的错误分别返回 `invalid_daily_url`、`invalid_daily_published_at`、`invalid_daily_section`、`invalid_daily_also`。分析重复事实时返回 `daily_analysis_repeats_fact`，去除空白后的同文事实返回 `daily_fact_already_saved`。镜像或改写的同一事件仍须人工对比确认，已记录的材料可用 `checked` 记下核查结果。
+
+同一身份重送相同请求会得到原 `run_id` 及当前状态，即使已跨日或生成新版本。新请求若收到 `stale_daily_key`，须重新读取并比较当前基线。未提交前遇到零点跨日也应刷新键值。排队后版本变化仍会触发 `base_hash_conflict`。按编号查询终态，不能把排队视为保存。
+
+简式仅支持部分核验。在写入事务内继承最新缺口，缺失原件另记缺口。终态的 `daily_kind` 区分 `update`、`checked`、`missing`。`check_recorded=true` 表示已落检查记录，后两种保持 `incomplete`，不生成新研究版本。是否生成并导出新版仍看 `committed/exported`。所有简式均不推进完整覆盖水位。财务期间更新、纠错、关闭缺口和完整覆盖继续使用常规合同。
+
 ### 按已核实证据追加
 
 合同版本保持 1。默认快照的 `server_time` 可用于固定本轮截止。每家公司已有基线时返回 `brief`，包含当前财务复核、证据数、最后追加的六项来源和四个章节的近期事实摘录。摘录有长度限制，不能替代原文。需要更正或判断是否重复时单独取该公司 `full=true`。原有完整文档更新方式仍可用。

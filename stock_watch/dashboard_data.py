@@ -66,10 +66,15 @@ def _research(conn, symbol, version=None):
         if check:
             current_update.update(last_checked=check[0], last_updated=check[1] or current_update['last_updated'],
                                   covered_through=check[2], gaps=json.loads(check[3]))
-    if 'research_update_items' in tables:
-        task = conn.execute('SELECT status,receipt_json FROM research_update_items WHERE company_id=? ORDER BY id DESC LIMIT 1', (company,)).fetchone()
+    if {'research_update_items', 'research_update_runs'} <= tables:
+        task = conn.execute("""SELECT i.status,i.receipt_json,r.created_at
+            FROM research_update_items i JOIN research_update_runs r USING(principal,run_id)
+            WHERE i.company_id=? ORDER BY i.id DESC LIMIT 1""", (company,)).fetchone()
         if task:
             receipt = json.loads(task[1]) if task[1] else {}
+            current_update['last_submitted'] = task[2]
+            if receipt.get('check_recorded') and receipt.get('daily_kind') in ('checked', 'missing'):
+                current_update['daily_kind'] = receipt['daily_kind']
             current_update.update(task_status=task[0], coverage_complete=receipt.get('coverage_complete'), export_status='exported' if receipt.get('exported') else
                                   'pending' if task[0] == 'committed_export_pending' else 'not_required')
     result['current_update'] = current_update

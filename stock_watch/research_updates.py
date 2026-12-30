@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit
 
 from .research import ResearchStore, SECTIONS, _validate, _time, _keys
+from .research_daily import DAILY_CONTRACT, DailyInputError, daily_item, daily_key
 from .research_delta import brief, merge_delta
 
 REPORT_PATHS = {'gigadevice':'/stocks/603986.SH', 'alibaba':'/stocks/9988.HK', 'smic':'/stocks/688981.SH'}
@@ -198,6 +199,7 @@ class ResearchUpdates:
         return base['as_of'] if base else None
 
     def snapshot(self, company_ids=None, full=False, now=None, *, principal=None):
+        now = _now(now)
         ids = self.allowed_companies if company_ids is None else company_ids
         if (type(full) is not bool or not isinstance(ids,(list,tuple))
                 or any(not isinstance(cid,str) or cid not in self.allowed_companies for cid in ids)
@@ -220,6 +222,8 @@ class ResearchUpdates:
                     item['document'] = base['document'] if base else None
                 elif base:
                     item['brief'] = brief(base['document'])
+                if base:
+                    item['daily_key'] = daily_key(cid, base['version'], now)
                 item['window_from'] = self._coverage_anchor(cid, base, item['covered_through'])
                 item['lookback_start'] = (_time(item['window_from'])-timedelta(days=7)).isoformat() if item['window_from'] else None
                 attempt = self.conn.execute("""SELECT i.status,i.error_code,r.as_of,r.created_at,
@@ -233,14 +237,15 @@ class ResearchUpdates:
                     if principal is not None and principal == attempt[6]:
                         item['last_attempt']['run_id'] = attempt[7]
                     receipt = json.loads(attempt[5]) if attempt[5] else {}
-                    for key in ('committed','exported','coverage_complete','validation_code',
+                    for key in ('committed','exported','coverage_complete','daily_kind','check_recorded','validation_code',
                                 'readiness_reasons','financial_review_links'):
                         if key in receipt:
                             item['last_attempt'][key] = receipt[key]
                 companies.append(item)
-        return dict(contract_version=1, server_time=_now(now), allowed_companies=list(self.allowed_companies), companies=companies,
+        return dict(contract_version=1, server_time=now, allowed_companies=list(self.allowed_companies), companies=companies,
                     research_standard={'document_schema_version':1,'sections':list(SECTIONS),'prediction_supported':False},
                     update_contract={
+                        'daily_shortcut': DAILY_CONTRACT,
                         'required':['contract_version','run_id','as_of','items'],
                         'item_required':['company_id','expected_base_hash','result','coverage','summary'],
                         'results':['UPDATE','NO_CHANGE','INCOMPLETE'],
@@ -255,11 +260,51 @@ class ResearchUpdates:
                         'financial_review_requirements':'To preserve fundamental readiness, financial_review.source_id must exist and be cited by a financial_quality fact and a metric with period equal to financial_review.period; latest_available_checked must be true. Existing fundamental readiness cannot regress.',
                     })
 
+    def _prepare_daily(self, principal, request, request_hash, now):
+        key = request['daily']
+        if not isinstance(key, str) or len(key) > 64:
+            raise ResearchUpdateError('invalid_daily_key')
+        cid = key.partition('.')[0]
+        if cid not in self.allowed_companies:
+            raise ResearchUpdateError('company_not_allowed')
+        run_id = f'daily-{cid}-{request_hash[:32]}'
+        with self._transaction(False):
+            # Resolve retries before checking date or version. Both can change
+            # between a successful write and a client retrying a lost response.
+            existing = self.conn.execute(
+                'SELECT payload_hash FROM research_update_runs WHERE principal=? AND run_id=?',
+                (principal, run_id)).fetchone()
+            if existing:
+                if existing[0] != request_hash:
+                    raise ResearchUpdateError('run_id_conflict', 409)
+                return None, self._get_status(principal, run_id)
+            base = self.store.get_baseline(cid)
+            if not base or key != daily_key(cid, base['version'], now):
+                raise ResearchUpdateError('stale_daily_key', 409)
+            check = self.conn.execute(
+                'SELECT covered_through FROM research_update_checks WHERE company_id=?', (cid,)).fetchone()
+            anchor = self._coverage_anchor(cid, base, check[0] if check else None)
+        try:
+            kind, item = daily_item(request, cid, base, anchor, now)
+        except DailyInputError as exc:
+            raise ResearchUpdateError(str(exc)) from None
+        except (ValueError, TypeError, KeyError):
+            raise ResearchUpdateError('invalid_daily_fields') from None
+        return kind, dict(contract_version=1, run_id=run_id, as_of=now, items=[item])
+
     def submit(self, principal, payload, *, apply_enabled=False, now=None):
         now = _now(now)
         _identity(principal)
+        daily_kind = request_hash = None
         try:
             _bounded(payload)
+            if isinstance(payload, dict) and 'daily' in payload:
+                if len(_json(payload).encode()) > 4194304:
+                    raise ValueError()
+                request_hash = _hash(payload)
+                daily_kind, payload = self._prepare_daily(principal, payload, request_hash, now)
+                if daily_kind is None:
+                    return payload
             _keys(payload, ('contract_version','run_id','as_of','items'), ('contract_version','run_id','as_of','items'))
             if type(payload['contract_version']) is not int or payload['contract_version'] != 1:
                 raise ValueError()
@@ -305,15 +350,24 @@ class ResearchUpdates:
             encoded = _json(payload)
             if len(encoded.encode()) > 4194304:
                 raise ValueError()
-        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        except ResearchUpdateError as exc:
+            if exc.code == 'invalid_identifier':
+                raise ResearchUpdateError('invalid_payload') from None
+            raise
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
             raise ResearchUpdateError('invalid_payload') from None
+        if daily_kind:
+            # Internal marker only. The standard contract rejects it from clients.
+            items[0]['_daily_kind'] = daily_kind
+        else:
+            request_hash = _hash(payload)
         with self._transaction():
             old = self.conn.execute('SELECT payload_hash FROM research_update_runs WHERE principal=? AND run_id=?', (principal,payload['run_id'])).fetchone()
             if old:
-                if old[0] != _hash(payload):
+                if old[0] != request_hash:
                     raise ResearchUpdateError('run_id_conflict',409)
             else:
-                self.conn.execute('INSERT INTO research_update_runs VALUES (?,?,?,?,?,?)', (principal,payload['run_id'],_hash(payload),payload['as_of'],int(not apply_enabled),now))
+                self.conn.execute('INSERT INTO research_update_runs VALUES (?,?,?,?,?,?)', (principal,payload['run_id'],request_hash,payload['as_of'],int(not apply_enabled),now))
                 for item in items:
                     self.conn.execute("INSERT INTO research_update_items(principal,run_id,company_id,payload_json,status) VALUES (?,?,?,?,'queued')", (principal,payload['run_id'],item['company_id'],_json(item)))
         return self.get_status(principal,payload['run_id'])
@@ -413,9 +467,17 @@ class ResearchUpdates:
                 status, error = 'failed', 'baseline_read_failed'
             old_hash = base['content_hash'] if base else None
             coverage = item['coverage']
-            previous = self.conn.execute('SELECT covered_through FROM research_update_checks WHERE company_id=?',(cid,)).fetchone()
+            previous = self.conn.execute('SELECT covered_through,gaps_json FROM research_update_checks WHERE company_id=?',(cid,)).fetchone()
             water = previous[0] if previous else None
             anchor = self._coverage_anchor(cid, base, water) or coverage['from']
+            daily_kind = item.get('_daily_kind')
+            if daily_kind and previous:
+                # Another check may have changed the gaps without creating a
+                # new document. Merge the latest state inside the CAS transaction.
+                existing = json.loads(previous[1])
+                coverage['gaps'] = list(dict.fromkeys(existing + coverage['gaps']))
+                if len(coverage['gaps']) > 1000 and status is None:
+                    status, error = 'failed', 'gap_limit'
             complete = (item['result'] != 'INCOMPLETE' and coverage['complete'] and not coverage['gaps'] and bool(coverage['sources'])
                         and all(source['status']=='ok' for source in coverage['sources'])
                         and _time(coverage['from']) <= _time(anchor))
@@ -424,6 +486,8 @@ class ResearchUpdates:
                            new_version=base['version'] if base else None,new_hash=old_hash,
                            committed=False,exported=False,coverage_complete=bool(complete),
                            coverage_anchor=anchor,covered_through=water,gaps=gaps,**details)
+            if daily_kind:
+                receipt.update(daily_kind=daily_kind, check_recorded=False)
             if status is None:
                 if old_hash != item['expected_base_hash']:
                     status,error = 'conflict','base_hash_conflict'
@@ -456,6 +520,8 @@ class ResearchUpdates:
                         updated = now if receipt['committed'] else None
                         self.conn.execute('INSERT INTO research_update_checks VALUES (?,?,?,?,?) ON CONFLICT(company_id) DO UPDATE SET last_checked=excluded.last_checked,last_updated=COALESCE(excluded.last_updated,research_update_checks.last_updated),covered_through=excluded.covered_through,gaps_json=excluded.gaps_json',(cid,now,updated,water,_json(gaps)))
                         receipt['covered_through'] = water
+                        if daily_kind:
+                            receipt['check_recorded'] = True
             self.conn.execute('UPDATE research_update_items SET status=?,error_code=?,receipt_json=?,lease_until=? WHERE id=? AND lease_token=?',(status,error,_json(receipt),until if status=='committed_export_pending' else None,row[0],token))
         if status == 'committed_export_pending':
             self._export(row[0],cid,token,exporter,now,started)

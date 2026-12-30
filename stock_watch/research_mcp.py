@@ -237,7 +237,7 @@ def create_mcp_app(settings: Settings | None = None, config: MCPSettings | None 
                  annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                            idempotentHint=True, openWorldHint=False))
     async def research_submit_update(payload: dict) -> dict:
-        """Queue an UPDATE (evidence delta or complete document), NO_CHANGE or INCOMPLETE. Query receipt afterwards."""
+        """Queue one daily finding with daily_key as daily, url and either title/locator/section/fact/analysis, checked or missing. Also accepts full v1. Query the returned run_id."""
         return await invoke('submit', payload, write=True)
 
     @server.tool(meta={'securitySchemes': [{'type': 'oauth2', 'scopes': ['research:read']}]},

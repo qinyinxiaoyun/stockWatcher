@@ -590,3 +590,117 @@ def test_unexpected_baseline_read_failure_has_a_safe_code(queue, monkeypatch):
     result = queue.get_status('svc', 'r1')['items'][0]
     assert result['status'] == 'failed' and result['error_code'] == 'baseline_read_failed'
     assert 'sensitive-database' not in str(result)
+
+
+def daily_request(q, **changes):
+    key = q.snapshot(['gigadevice'], now=NOW)['companies'][0]['daily_key']
+    request = dict(daily=key, url='https://example.org/filing', title='Company filing',
+                   locator='Table 3', section='governance', fact='Approval was granted.',
+                   analysis='Check implementation before revising the share count.')
+    return {**request, **changes}
+
+
+def test_daily_verified_finding_pinned_and_replayable_after_rollover(queue):
+    request = daily_request(queue, published_at=OLD, also=[
+        dict(url='https://example.org/independent', title='Independent opinion', locator='p. 4')])
+    assert request['daily'] == 'gigadevice.1.20261105'
+    accepted = queue.submit('svc', request, now=NOW, apply_enabled=True)
+    assert accepted['status'] == 'queued' and request == daily_request(
+        queue, published_at=OLD, also=request['also'])
+    assert queue.submit('svc', dict(reversed(list(request.items()))),
+                        now='2026-11-05T11:00:00Z', apply_enabled=True) == accepted
+    calls = []
+    assert queue.process_one(now=NOW, apply_enabled=True,
+                             before_apply=lambda c: calls.append('backup'),
+                             exporter=lambda c: calls.append('export'))
+    assert calls == ['backup', 'export']
+    result = queue.get_status('svc', accepted['run_id'])
+    item = result['items'][0]
+    assert result['status'] == 'completed' and item['committed'] and item['exported']
+    assert item['check_recorded'] and item['daily_kind'] == 'update'
+    assert item['new_version'] == 2 and not item['coverage_complete']
+    tomorrow = '2026-11-05T16:00:00Z'
+    assert queue.submit('svc', request, now=tomorrow, apply_enabled=True) == result
+    snap = queue.snapshot(['gigadevice'], now=tomorrow, full=True, principal='svc')['companies'][0]
+    assert snap['daily_key'] == 'gigadevice.2.20261106'
+    assert snap['window_from'] == OLD and snap['covered_through'] is None
+    assert snap['last_attempt']['run_id'] == accepted['run_id']
+    assert snap['last_attempt']['check_recorded'] and snap['last_attempt']['daily_kind'] == 'update'
+    assert 'run_id' not in queue.snapshot(['gigadevice'], principal='other')['companies'][0]['last_attempt']
+    doc = snap['document']
+    assert doc['as_of'] == NOW and len(doc['sources']) == 2
+    assert [s['published_at'] for s in doc['sources']] == [OLD, None]
+    assert all(s['available_at'] == s['ingested_at'] == NOW for s in doc['sources'])
+    statements = doc['sections']['governance']['statements']
+    assert [s['kind'] for s in statements] == ['unknown', 'fact', 'inference']
+    assert statements[1]['evidence_ids'] == statements[2]['evidence_ids'] == [
+        s['id'] for s in doc['sources']]
+    assert not queue.process_one(now=tomorrow, apply_enabled=True)
+    for principal, changed in [('other', request), ('svc', dict(request, analysis='Revised'))]:
+        with pytest.raises(ResearchUpdateError, match='stale_daily_key'):
+            queue.submit(principal, changed, now=NOW, apply_enabled=True)
+
+
+def test_daily_gaps_merged_at_commit_and_no_duplicate_version(queue):
+    previous = payload(queue, result='NO_CHANGE')
+    queue.submit('svc', previous, now=NOW, apply_enabled=True)
+    assert queue.process_one(now=NOW, apply_enabled=True)
+    incoming = daily_request(queue)
+    key = incoming['daily']
+    missing = dict(daily=key, url='https://example.org/unavailable', missing='Appendix unavailable')
+    checked = dict(daily=key, url='https://example.org/dir', checked='Same filing in both markets')
+    checks = [missing, checked, incoming]
+    ids = [queue.submit('svc', p, now=NOW, apply_enabled=True)['run_id'] for p in checks]
+    for n, expected in enumerate(('missing', 'checked', 'update')):
+        assert queue.process_one(now=NOW, apply_enabled=True, exporter=lambda c: None)
+        item = queue.get_status('svc', ids[n])['items'][0]
+        assert item['daily_kind'] == expected and item['check_recorded']
+        assert item['status'] == ('completed' if n == 2 else 'incomplete')
+        assert item['committed'] == item['exported'] == (n == 2)
+        assert not item['coverage_complete'] and item['covered_through'] == NOW
+        assert len(item['gaps']) == 1 and missing['url'] in item['gaps'][0]
+        assert '缺失链接' in item['gaps'][0] and missing['missing'] in item['gaps'][0]
+    assert len(queue.store.list_baselines()) == 2
+    mirror = daily_request(queue, url='https://example.org/another-market', fact='Approval  was granted.')
+    with pytest.raises(ResearchUpdateError, match='daily_fact_already_saved'):
+        queue.submit('svc', mirror, now=NOW, apply_enabled=True)
+    duplicate = daily_request(queue, url=incoming['url'] + '#page=7', fact='An additional resolution.')
+    run_id = queue.submit('svc', duplicate, now=NOW, apply_enabled=True)['run_id']
+    assert queue.process_one(now=NOW, apply_enabled=True)
+    item = queue.get_status('svc', run_id)['items'][0]
+    assert not item['check_recorded'] and item['validation_code'] == 'duplicate_source_url'
+    assert len(queue.store.list_baselines()) == 2
+
+
+@pytest.mark.parametrize('changes', [
+    {'daily': 'unknown.1.20261105'}, {'daily': 'gigadevice.2.20261105'},
+    {'daily': 'gigadevice.1.20261104'}, {'daily': []}, {'daily': 'smic.1.20261105'},
+    {'section': 'other'}, {'fact': ''}, {'analysis': 'Approval was granted.'},
+    {'locator': []}, {'published_at': '2026-12-01T00:00:00Z'}, {'published_at': '2026-11-04'},
+    {'url': 'https://user@example.org/test'}, {'url': 'file:///tmp'},
+    {'url': 'https://example.org/a b'}, {'also': [{}]}, {'also': None}, {'gaps': []},
+    {'also': [{}] * 8},
+    {'checked': 'Already read'}, {'missing': 'Unavailable'}, {'complete': True},
+    {'contract_version': 1}, {'_daily_kind': 'checked'}, {'financial_review': {}},
+])
+def test_invalid_daily_never_queued(queue, changes):
+    with pytest.raises(ResearchUpdateError):
+        queue.submit('svc', daily_request(queue, **changes), now=NOW, apply_enabled=True)
+    assert queue.conn.execute('SELECT COUNT(*) FROM research_update_runs').fetchone()[0] == 0
+
+
+def test_daily_rechecks_at_write_and_preserves_dryrun(queue):
+    first = daily_request(queue)
+    dry = queue.submit('svc', first, now=NOW)
+    assert queue.process_one(now=NOW, apply_enabled=True)
+    validated = queue.get_status('svc', dry['run_id'])['items'][0]
+    assert validated['status'] == 'validated' and not validated['check_recorded']
+    assert queue.submit('svc', first, now=NOW, apply_enabled=True)['dry_run']
+    queue.submit('svc', payload(queue), now=NOW, apply_enabled=True)
+    pending = queue.submit('svc', daily_request(queue, fact='Additional event'), now=NOW,
+                           apply_enabled=True)
+    assert queue.process_one(now=NOW, apply_enabled=True, exporter=lambda c: None)
+    assert queue.process_one(now=NOW, apply_enabled=True)
+    conflict = queue.get_status('svc', pending['run_id'])['items'][0]
+    assert conflict['status'] == 'conflict' and not conflict['check_recorded']
+    assert len(queue.store.list_baselines()) == 2

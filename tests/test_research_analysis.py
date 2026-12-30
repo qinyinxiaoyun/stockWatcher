@@ -92,6 +92,23 @@ def test_new_topic_reaches_prompt_from_any_section_without_lookahead(store, sect
     assert new_fact in prompt and 'https://example.invalid/launch' in prompt
 
 
+@pytest.mark.parametrize('form, headline', [('Form 4', 'FORM4/A'), ('Form 6-K', 'Form 6K')])
+def test_filing_number_and_its_interpretation_beat_generic_governance(store, form, headline):
+    doc = document()
+    add_source(doc, 'sale', BASE - timedelta(days=1))
+    doc['sections']['governance']['statements'] = [
+        dict(kind='fact', text='Form 20-F 管理层持股、减持交易与股份激励计划。', evidence_ids=['s']),
+        dict(kind='fact', text=form+' 披露为缴税出售股票。', evidence_ids=['sale']),
+        dict(kind='inference', text='需要区分税款代扣和自主出售。', evidence_ids=['sale'])]
+    store.append_baseline(doc, BASE.isoformat())
+    article = replace(ARTICLE, title=headline+'管理层减持与股份激励交易', summary='')
+    view = select_context(store.conn, TARGET.symbol, article, DECISION)
+    selected = view['material']['statements']
+    assert [item['kind'] for item in selected[:2]] == ['fact', 'inference']
+    assert all(item['evidence_ids'] == ['sale'] for item in selected[:2])
+    assert '自主出售' in build_analysis_prompt(replace(article, research_context=view), (TARGET,))
+
+
 def test_distinct_transaction_and_its_caveat_beat_generic_cash_flow(store):
     doc = document()
     add_source(doc, 'sale', BASE - timedelta(days=1))
