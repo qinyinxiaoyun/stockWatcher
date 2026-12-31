@@ -230,7 +230,7 @@ def create_mcp_app(settings: Settings | None = None, config: MCPSettings | None 
     @server.tool(meta={'securitySchemes': [{'type': 'oauth2', 'scopes': ['research:read']}]},
                  annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def research_get_snapshot(company_ids: list[str] | None = None, full: bool = False) -> dict:
-        """Read current public research, contract and coverage; request full documents only as needed."""
+        """Read research, daily window_from, historical verified_from and pending gaps. Request full documents only as needed."""
         return await invoke('snapshot', company_ids, full=full)
 
     @server.tool(meta={'securitySchemes': [{'type': 'oauth2', 'scopes': ['research:read', 'research:write']}]},
@@ -243,7 +243,7 @@ def create_mcp_app(settings: Settings | None = None, config: MCPSettings | None 
     @server.tool(meta={'securitySchemes': [{'type': 'oauth2', 'scopes': ['research:read']}]},
                  annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def research_get_run_status(run_id: str) -> dict:
-        """Read this authenticated identity's receipt; accepted submissions are not completed updates."""
+        """Check success and outcome. Checked or missing can succeed without a version. Only committed and exported mean publication."""
         return await invoke('get_status', run_id)
 
     origin = 'https://' + urlsplit(config.resource).netloc

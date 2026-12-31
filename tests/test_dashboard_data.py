@@ -160,6 +160,15 @@ def test_current_update_projection_omits_private_queue_fields(archive):
                  (json.dumps(dict(daily_kind='checked', check_recorded=True)),))
     conn.commit()
     assert load_stock(settings, 'HK:00001')['research']['current_update']['daily_kind'] == 'checked'
+    later = '2027-01-01T00:00:01+08:00'
+    receipt = dict(daily_kind='missing', outcome='missing', check_recorded=True,
+                   verified_through=NOW, covered_through=later, coverage_complete=False)
+    conn.execute("UPDATE research_update_items SET status='completed',receipt_json=?", (json.dumps(receipt),))
+    conn.commit()
+    state = load_stock(settings, 'HK:00001')['research']['current_update']
+    assert state['outcome'] == 'missing' and state['task_status'] == 'completed'
+    assert state['covered_through'] == later and state['verified_through'] == NOW
+    assert state['export_status'] == 'not_required'
     conn.execute('DROP TABLE research_update_checks')
     conn.execute('DROP TABLE research_update_items')
     conn.execute('DROP TABLE research_update_runs')

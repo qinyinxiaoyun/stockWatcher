@@ -80,7 +80,9 @@ def test_real_http_intake_process_snapshot_status(tmp_path):
     payload.update(run_id='integration.2',items=[nochange])
     assert request('/api/research/v1/updates',payload)[0]==202
     core.process_one(apply_enabled=True)
-    assert request('/api/research/v1/runs/integration.2')[1]['items'][0]['status']=='no_change'
+    unchanged = request('/api/research/v1/runs/integration.2')[1]
+    assert unchanged['success'] and unchanged['status']=='completed'
+    assert unchanged['items'][0]['outcome']=='checked'
     payload.update(run_id='integration.3')
     assert request('/api/research/v1/updates',payload,replace(s,research_apply_enabled=False))[0]==202
     core.process_one(apply_enabled=True)

@@ -897,3 +897,11 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 05:01:15 兆易创新 v10，`daily-gigadevice-0a5a4ff5af2baafb277ab1be1a6a42e5`。05:01:24 阿里巴巴 v10，`daily-alibaba-4c35367cc395f93202c2b462df286d83`。05:01:34 中芯国际 v8，`daily-smic-a31b05d0646f4cf05265f8f54e2bd758`。三条均为 `daily_kind=checked`、`check_recorded=true`、错误为空。核查对象分别为兆易境内置换公告、阿里 Form 4 和中芯港股翌日披露表，已在前一日档案中记录。三份检查均成功，未重复增版或重新导出。
 - `./.venv/Scripts/python.exe tmp/dec28-audit.py next31 fc3f846…` 对照前一日，12 月研究台账从 25 项增至 28 项，全部历史档案仍为 33 个版本，三家当前指纹、导出、就绪状态一致，队列无挂起，完整性通过。`./.venv/Scripts/python.exe tmp/dec31-verify.py fc3f846… peers` 只读核对三份检查的成功来源、核查记录、页面收件与检查时间、最近实质更新时间、历史覆盖起点、124 个证据锚点及 13 组新闻前后选版。另查发行人 SEC 目录及港交所三家公司目录，所见最新记录未提供需要重复增版的新事实。
 - 本轮 `incomplete` 表示历史资料尚未完整覆盖。12 月 31 日所核材料没有需要新发布的变化，因此本次定时实跑覆盖了自动提交核查记录的路径。实质新增、保存和导出路径由 12 月 30 日的真实提交验证。原任务简报仍将 `incomplete` 放在标题，已仅将正文最后一段改为优先区分已发布、已核查无新增、缺失链接和实际错误。其余执行步骤逐字不变，回读确认与 `docs/RESEARCH_DAILY_PROMPT.md` 一致，任务 ID、连接、启用状态、时区和工作日 05:00 均未改变。新措辞尚未经历下一次定时输出。
+
+## 2026-12-31 核查成功与覆盖水位分离
+
+- 复核三家 05:01 生产回执，旧简式把核查无新增和缺失登记都转成 `INCOMPLETE`，唯一的续查日期又要求全历史无缺口。结果是本次已查但下轮还要从 12 月 1 日或 11 月 11 日重新开始。
+- 日常 `covered_through/window_from` 依据正式检查回执，下一次简式在这个日期续查，仍回看七天。按公司从已落库的旧简式恢复处理进度，保留原回执和第 7 版数据库结构。旧检查表的截止值继续表示 `verified_through`，允许从 `verified_from` 分段补核。未实际查源、窗口断档、试运行和冲突不推进。只登记缺失说明可以成功但不抬高日期。
+- 无新增和实际缺失分别回执 `completed / success=true / checked` 与 `completed / success=true / missing`，无新版本及导出。补核单项可用 `resolved_gaps` 逐字销项，来源失败、并发新增缺口和过期提交均有保护。网页分列执行结果及两种日期。同步接口文档及原任务正文，未新增调度。
+- 真实命令 `./.venv/Scripts/python.exe -m pytest -q tests/test_research_updates.py tests/test_research_mcp.py tests/test_research_http.py tests/test_research_update_worker.py tests/test_dashboard_data.py tests/test_dashboard_views.py --tb=short` 165 通过、1 跳过。全量 `./.venv/Scripts/python.exe -m pytest -q --tb=short` 1053 通过、10 项 Windows 平台限制跳过，均为离线测试。初次运行旧用例有 11 项与旧状态及覆盖定义相关的预期差异，已逐项更新并增加独立回归。
+- 待验证 Linux、生产三组件运行版本、原云端任务正文回读、真实核查和下一轮原任务自动运行。

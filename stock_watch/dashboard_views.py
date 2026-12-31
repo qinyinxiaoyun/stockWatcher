@@ -79,11 +79,20 @@ def _status(research):
     return {'usable':'研究可用','partial':'部分可用 · 待核','needs_update':'需要更新','queued':'等待研究','running':'研究整理中','failed':'研究待核','not_started':'尚无研究'}.get(research.get('status'), '研究待核')
 
 
+_CHECK_OUTCOMES = {'checked': '核查成功 · 无新增', 'missing': '核查成功 · 已记录资料缺失',
+                   'updated': '核查成功 · 已发布新版'}
+
+
 def _overview_coverage(research):
     """Coverage describes the latest check, independently of baseline readiness."""
     update = research.get('current_update') or {}
     gaps = update.get('gaps') or []
-    if gaps or update.get('coverage_complete') is False:
+    if update.get('outcome') in _CHECK_OUTCOMES:
+        title, tone = _CHECK_OUTCOMES[update['outcome']], 'good'
+        note = '日常覆盖至 ' + e(local_time(update.get('covered_through')))
+        if not update.get('coverage_complete') or gaps:
+            note += '<br>完整核验至 ' + e(local_time(update.get('verified_through')))
+    elif gaps or update.get('coverage_complete') is False:
         title, tone = '资料仍待补核', 'warn'
         note = '已核内容可独立参考，完整资料窗口仍待补齐。' if research.get('status') == 'usable' else '完整资料窗口仍待补齐，请结合研究状态阅读。'
     elif update.get('coverage_complete') is True:
@@ -188,11 +197,13 @@ def render_stock(view, csrf_token=''):
         if r.get('historical'):
             body += '<p class="muted">以下为当前运行状态，不代表所选历史版本当时的检查结果。</p>'
         for key, label in [('last_submitted','最近收到提交'),('last_checked','最近检查'),
-                           ('last_updated','最近实质更新'),('covered_through','覆盖水位')]:
+                           ('last_updated','最近实质更新'),('covered_through','日常覆盖至'),
+                           ('verified_through','完整核验至')]:
             body += '<p>'+label+'：'+e(local_time(update.get(key)))+'</p>'
         statuses = {'queued':'等待处理','running':'处理中','completed':'已完成','validated':'仅校验',
                     'no_change':'无实质变化','incomplete':'材料不完整','conflict':'版本冲突','failed':'处理失败',
                     'committed_export_pending':'已入库，等待导出'}
+        statuses['completed'] = _CHECK_OUTCOMES.get(update.get('outcome'), '已完成')
         if update.get('daily_kind') == 'checked':
             statuses['incomplete'] = '已记录本次核查，所查材料未发现实质变化'
         elif update.get('daily_kind') == 'missing':

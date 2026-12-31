@@ -195,6 +195,28 @@ def test_real_mcp_update_roundtrip(oauth):
         assert receipt['items'][0]['gaps'] == ['Issuer IR pending']
         assert not receipt['items'][0]['coverage_complete']
 
+        for kind in ('missing', 'checked'):
+            before = invoke_tool('research_get_snapshot', company_ids=['gigadevice'])['companies'][0]
+            request = dict(daily=before['daily_key'], url='https://example.org/list', **{kind:'Issuer list review'})
+            pending = invoke_tool('research_submit_update', payload=request)
+            assert not pending['success']
+            conn = connect(settings.database_path)
+            try:
+                assert ResearchUpdates(conn).process_one(apply_enabled=True)
+            finally:
+                conn.close()
+            status = invoke_tool('research_get_run_status', run_id=pending['run_id'])
+            check = status['items'][0]
+            assert status['status'] == 'completed' and status['success']
+            assert check['outcome'] == kind and check['success'] and check['check_recorded']
+            assert not check['committed'] and not check['exported'] and not check['coverage_complete']
+            after = invoke_tool('research_get_snapshot', company_ids=['gigadevice'])['companies'][0]
+            assert after['window_from'] == check['covered_through'] == status['as_of']
+            assert after['verified_through'] == before['verified_through']
+            assert after['last_attempt']['outcome'] == kind and after['last_attempt']['success']
+            assert after['version'] == before['version'] and after['hash'] == before['hash']
+            assert len(after['gaps']) == 2
+
 
 def test_mcp_partial_update_exports_missing_link_and_later_repairs_coverage(oauth, tmp_path):
     """A missing original must not discard verified changes or skip its old window."""
@@ -232,10 +254,11 @@ def test_mcp_partial_update_exports_missing_link_and_later_repairs_coverage(oaut
         conn.close()
         receipt = tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_get_run_status', arguments=dict(run_id='mcp-partial'))))['items'][0]
         assert receipt['status']=='completed' and receipt['committed'] and receipt['exported']
-        assert receipt['coverage_complete'] is False and receipt['covered_through'] is None
+        assert receipt['coverage_complete'] is False and receipt['verified_through'] is None
+        assert receipt['covered_through'] == cutoff
         snap = tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_get_snapshot', arguments=dict(company_ids=['gigadevice'], full=True))))['companies'][0]
         assert snap['version']==2 and snap['as_of']==cutoff
-        assert snap['window_from']==old and snap['gaps']==[missing]
+        assert snap['window_from']==cutoff and snap['verified_from']==old and snap['gaps']==[missing]
         assert snap['document']['sections']['governance']['statements'][0]['text']==missing
         assert any(missing in p.read_text(encoding='utf-8') for p in (tmp_path/'reports').rglob('*.md'))
         repaired = dict(company_id='gigadevice', expected_base_hash=snap['hash'], result='NO_CHANGE', summary='Original coverage now checked',
@@ -247,7 +270,7 @@ def test_mcp_partial_update_exports_missing_link_and_later_repairs_coverage(oaut
         assert ResearchUpdates(conn).process_one(now=cutoff, apply_enabled=True)
         conn.close()
         snap = tool_payload(rpc(client, sign(), 'tools/call', dict(name='research_get_snapshot', arguments=dict(company_ids=['gigadevice']))))['companies'][0]
-        assert snap['version']==2 and snap['covered_through']==cutoff and snap['gaps']==[]
+        assert snap['version']==2 and snap['covered_through']==snap['verified_through']==cutoff and snap['gaps']==[]
     assert backups==['gigadevice']
 
 

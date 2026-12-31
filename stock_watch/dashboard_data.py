@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .research import ResearchStore
+from .research_progress import covered_through
 from .db import SCHEMA_VERSION
 
 
@@ -60,13 +61,14 @@ def _research(conn, symbol, version=None):
     result = empty | dict(job_status=job_status, status=job_status or 'not_started', company_id=company, securities=store.company_securities(company), versions=[{'version': r['version'], 'as_of': r['as_of'], 'created_at': r['created_at']} for r in records], baseline=selected, historical=bool(selected and latest and selected['id'] != latest['id']), latest_version=latest['version'] if latest else None)
     # These are current operational checks, kept separate from the selected archive.
     current_update = dict(last_checked=None, last_updated=latest['created_at'] if latest else None,
-                          covered_through=None, gaps=[], task_status=None, export_status=None)
+                          covered_through=None, verified_through=None, gaps=[], task_status=None, export_status=None)
     if 'research_update_checks' in tables:
         check = conn.execute('SELECT last_checked,last_updated,covered_through,gaps_json FROM research_update_checks WHERE company_id=?', (company,)).fetchone()
         if check:
             current_update.update(last_checked=check[0], last_updated=check[1] or current_update['last_updated'],
-                                  covered_through=check[2], gaps=json.loads(check[3]))
+                                  covered_through=check[2], verified_through=check[2], gaps=json.loads(check[3]))
     if {'research_update_items', 'research_update_runs'} <= tables:
+        current_update['covered_through'] = covered_through(conn, company, current_update['verified_through'])
         task = conn.execute("""SELECT i.status,i.receipt_json,r.created_at
             FROM research_update_items i JOIN research_update_runs r USING(principal,run_id)
             WHERE i.company_id=? ORDER BY i.id DESC LIMIT 1""", (company,)).fetchone()
@@ -75,6 +77,8 @@ def _research(conn, symbol, version=None):
             current_update['last_submitted'] = task[2]
             if receipt.get('check_recorded') and receipt.get('daily_kind') in ('checked', 'missing'):
                 current_update['daily_kind'] = receipt['daily_kind']
+            if task[0] == 'completed' and receipt.get('outcome') in ('checked','missing','updated'):
+                current_update['outcome'] = receipt['outcome']
             current_update.update(task_status=task[0], coverage_complete=receipt.get('coverage_complete'), export_status='exported' if receipt.get('exported') else
                                   'pending' if task[0] == 'committed_export_pending' else 'not_required')
     result['current_update'] = current_update

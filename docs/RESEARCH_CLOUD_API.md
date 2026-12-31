@@ -31,9 +31,9 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 
 | 方法与路径 | 输入与输出 |
 | --- | --- |
-| `GET /api/research/v1/snapshot` | 默认摘要。`company_ids=gigadevice,alibaba`选子集；`full=true`返回完整研究。公司项含版本、hash、semantic_hash、as_of、last_checked、last_updated、covered_through、window_from、lookback_start、gaps、last_attempt和report_path。`last_attempt` 提供最近尝试的状态及安全诊断。 |
+| `GET /api/research/v1/snapshot` | 默认摘要。`company_ids=gigadevice,alibaba` 限定公司，`full=true` 返回完整研究。公司项含版本与指纹、材料截止、最近检查和发布、日常 `covered_through/window_from/lookback_start`、历史 `verified_through/verified_from`、缺口、最近尝试及报告路径。 |
 | `POST /api/research/v1/updates` | 严格JSON，受理返回202与执行回执。拒绝重复键、NaN、越界公司、超深/超大输入。HTTP202不表示研究已更新。 |
-| `GET /api/research/v1/runs/{run_id}` | 仅返回本调用身份的任务；他人/未知任务404。返回各公司旧新版本/hash、committed/exported、状态、错误码、安全诊断、coverage_complete、coverage_anchor、covered_through、gaps和report_path。 |
+| `GET /api/research/v1/runs/{run_id}` | 仅返回本调用身份的任务，其他编号返回 404。包含任务和公司各自的 `status/success`、公司 `outcome`、旧新版本与指纹、`committed/exported`、安全诊断、`coverage_complete/coverage_anchor/covered_through/verified_through/gaps` 和报告路径。 |
 
 提交文档字段：
 
@@ -41,7 +41,7 @@ HTTP直接调用需要独立、至少32字符ASCII且无空白的随机Bearer凭
 | --- | --- |
 | 顶层 | `contract_version=1`、`run_id`、`as_of`、`items`。 |
 | 每家公司 | `company_id`、`expected_base_hash`、`result`、`coverage`、`summary`。UPDATE 必须在 `document` 和 `delta` 中选择一个，其他结果省略两者。 |
-| coverage | `from`、`through`、`complete`（布尔）、`sources`（`url`及`status=ok/failed`）、`gaps`（文本数组）。 |
+| coverage | `from`、`through`、`complete`（布尔）、`sources`（`url` 及 `status=ok/failed`）、`gaps`（文本数组）。可选 `resolved_gaps` 逐字指定以成功证据补齐的旧项。 |
 
 `run_id` 为1—100字符ASCII标识（首字母/数字，其后可用字母数字及`_.:-`），同一次请求重试沿用；同身份/编号但内容不同返回409。`expected_base_hash` 使用快照的 `hash`，不是semantic_hash；只有基线不存在时允许null。任务按公司独立提交，支持部分成功。
 
@@ -71,7 +71,9 @@ UPDATE保存前在短事务再次检查旧hash。旧指纹不匹配返回conflic
 
 同一身份重送相同请求会得到原 `run_id` 及当前状态，即使已跨日或生成新版本。新请求若收到 `stale_daily_key`，须重新读取并比较当前基线。未提交前遇到零点跨日也应刷新键值。排队后版本变化仍会触发 `base_hash_conflict`。按编号查询终态，不能把排队视为保存。
 
-简式仅支持部分核验。在写入事务内继承最新缺口，缺失原件另记缺口。终态的 `daily_kind` 区分 `update`、`checked`、`missing`。`check_recorded=true` 表示已落检查记录，后两种保持 `incomplete`，不生成新研究版本。是否生成并导出新版仍看 `committed/exported`。所有简式均不推进完整覆盖水位。财务期间更新、纠错、关闭缺口和完整覆盖继续使用常规合同。
+简式均为局部核查。`daily_kind` 区分 `update`、`checked`、`missing`。无新增和缺失链接登记成功后均为 `status=completed`、`success=true`、`check_recorded=true`，且 `committed=false`、`exported=false`。每日续查起点随实际处理推进，历史待补事项独立保留。财务期间更新、纠错和完整核验使用常规合同。
+
+`checked` 或更新简式可带 `resolved_gaps` 字符串数组，常规合同时放在 `coverage` 中。只列本次成功来源足以彻底解决的快照原文，摘要说明依据。服务端在提交事务中按原文精确移除，保留同期新增的其余事项。找不到对应项返回 `gap_conflict`，重新读取快照再决定是否提交。缺失、失败来源和空说明不能销项。
 
 ### 按已核实证据追加
 
@@ -120,24 +122,26 @@ UPDATE以当前完整基线为基础保留仍有效内容，追加有证据的�
 
 ### 内容保存与覆盖水位
 
-| 结果与覆盖 | 内容处理 | 覆盖处理 |
+| 本轮结果 | 执行回执 | 发布和进度 |
 | --- | --- | --- |
-| 有效且有实质变化的 `UPDATE`，覆盖完整 | 保存新版本并导出。 | 推进 `covered_through`，清除已解决缺口。 |
-| 有效且有实质变化的 `UPDATE`，`complete=false` 或仍有失败来源、缺口、覆盖断档 | 保存已核实的新版本并导出。 | `coverage_complete=false`，保留成功水位和具体缺口。 |
-| `NO_CHANGE`，覆盖完整 | 保留版本及基线 `as_of`。 | 更新检查时间和成功水位。 |
-| `NO_CHANGE`，覆盖不完整 | 记录为 `incomplete`。 | 保留成功水位和缺口。 |
-| `INCOMPLETE` | 只记录检查与缺口。 | 保留成功水位。 |
-| 文档、就绪、备份或保存失败，或版本冲突 | 返回对应阶段错误。 | 按回执确认原成功水位。 |
+| 实质变化的 `UPDATE` | 导出成功后 `completed`，`outcome=updated`。 | 新版和原始证据一并保存。局部核查也可推进日常水位。 |
+| `NO_CHANGE` 或内容不变的更新，已有实际核查 | `completed`，`outcome=checked`。 | 不增版、不导出，不改变原材料截止与最近实质更新时间。 |
+| `MISSING` 或实际来源失败，记录了缺口 | `completed`，`outcome=missing`。 | 不增版。来源尝试计入日常进度，保留原文和待核字段。 |
+| 旧格式 `INCOMPLETE` 附明确缺口或来源失败 | 兼容为缺失登记成功。 | 只有缺口说明、没有来源时不推进日期。 |
+| 无核查且无具体缺口、缺少既有基线的检查 | `incomplete`，`success=false`。 | 不推进。 |
+| 校验失败、备份失败、冲突或仅试运行 | 对应错误或 `validated`，`success=false`。 | 不推进。 |
 
-`NO_CHANGE` 不刷新基线as_of，不增版本；同内容仅as_of/ingested_at或集合排序变化也按无变化处理。来源公开/可得时间、事实、财务期间/口径、假设与证据更正仍参与内容比较。无既有基线时NO_CHANGE记为incomplete。
+**日常覆盖**使用 `covered_through`。从上一次 `window_from` 续查并回看至 `lookback_start`，避免漏掉跨周末和迟发公告。成功登记至少一个实际读取或尝试的来源且范围连续，才推进到 `coverage.through`。仅刷新材料日期、空窗口跳跃、较早的补查或重放不会推高或倒退该日期。没有任何进度时从原基线日期开始。
 
-完整覆盖需要 `complete=true`、至少一个成功来源、全部来源 `ok`、`gaps=[]`，并从成功水位（首次为基线 `as_of`）或更早开始。`coverage_anchor` 持久保存原覆盖起点，首次部分更新即使推进研究 `as_of` 也继续从该起点补查。周一或漏跑后用快照 `window_from` 续接，按 `lookback_start` 回看七天。正文记录公司尚未披露的数据及能力未知项；`coverage.gaps` 记录截至截止仍未核实的相关已披露资料或未覆盖窗口，客户端须保留仍未解决的旧缺口，取得对应核验证据后再移除。
+**完整核验**使用 `verified_through`。从快照的 `verified_from` 或更早开始，按 `UPDATE` 或 `NO_CHANGE` 明确声明 `complete=true`，有实际来源且全部成功，`gaps=[]`，才前移连续核验截止。回执 `coverage_anchor` 记录本次核验起点。可分段补查，较早一段通过时仍保留后续缺口。核至日常水位后才返回 `coverage_complete=true` 并清空遗留项。期间不完整时，除明确销项外合并保留新旧缺口。
+
+沿用数据库第 7 版。旧表 `research_update_checks.covered_through` 继续存放完整核验日期，日常进度随回执在同一事务持久化。读接口和网页按公司读取两者。旧简式只有正式落库且 `check_recorded=true` 的记录可按服务器受理时间恢复进度，旧回执不改写。统计新任务成功请使用 `success`，不要直读旧表推断最新检查时间。
 
 来源主站失败时查其他交易所、监管机构、公司IR或可信发行人同本，核对发行人、标题、编号、期间和正文表格。经同本完成核实后，在覆盖来源列实际成功读取链接，摘要说明读取过程。关键原件仍未取得时，正文用 `unknown` 写明“缺失链接”、文件、待核字段、实际尝试来源和下次条件，覆盖记录相应缺口。确有已知URL且实际访问失败才登记 `failed`，链接尚未定位时只记录真实目录或搜索入口；不得猜URL、编来源或引用搜索摘要生成财务事实。
 
 状态包括 queued、running、validated、no_change、incomplete、conflict、failed、committed_export_pending、completed；混合终态可为partial_success。保存与待导出回执同事务提交，导出失败固定60秒退避重试，不重复增版。网页直接读DB，因此可能出现数据库已更新但导出待重试。
 
-`completed` 表示内容已保存及导出，覆盖情况由 `coverage_complete/covered_through/gaps` 单独报告。内容相同的 UPDATE 按无内容变化处理，部分覆盖仍保留缺口。每轮恢复未结束回执，核完一家即单独提交，依次处理其余公司后集中回查和比对快照。旧缺口、单家公司排队和导出等待均不阻塞其他公司。INCOMPLETE 的覆盖标志始终为假。
+任务和各公司均有 `success`。全部公司成功时任务才成功。`completed` 包含无新增与资料缺失的成功核查。只有 `committed=true` 和 `exported=true` 同时满足并复核版本与指纹后才报告已发布。`committed_export_pending` 保留已提交的进度并继续重试导出，恢复前不报告发布成功。每家公司独立提交，回查终态和快照。旧回执中的 `no_change` 与 `incomplete` 保留原状。
 
 ### 分阶段诊断
 

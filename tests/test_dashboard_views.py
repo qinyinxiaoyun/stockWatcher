@@ -127,3 +127,17 @@ def test_daily_check_is_distinct_from_baseline_publication():
         assert '最近收到提交：2026-11-03 08:00 北京时间' in page
         assert explanation in page and '本次无需导出' in page
         assert '仍有资料待补核' in page and '已导出' not in page
+
+
+def test_success_and_history_are_separate_on_overview_and_stock_pages():
+    from stock_watch.dashboard_views import render_overview, render_stock
+    for outcome, title in [('checked', '核查成功 · 无新增'), ('missing', '核查成功 · 已记录资料缺失')]:
+        update = dict(task_status='completed', outcome=outcome, coverage_complete=False,
+                      covered_through='2026-12-31T01:00:00Z', verified_through='2026-11-11T01:00:00Z',
+                      gaps=['Original <unknown>'], export_status='not_required')
+        stock = dict(symbol='US:EX', name='Example', research=dict(status='usable', current_update=update))
+        for page in (render_stock(stock), render_overview({'stocks':[stock]})):
+            assert title in page and '已发布新版' not in page
+            assert '日常覆盖至' in page and '2026-12-31 09:00 北京时间' in page
+            assert '完整核验至' in page and '2026-11-11 09:00 北京时间' in page
+            assert 'Original &lt;unknown&gt;' in page

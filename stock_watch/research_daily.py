@@ -18,9 +18,12 @@ DAILY_CONTRACT = {
               'location, one section name and a distinct inference. Optional also is a list of '
               'up to 7 other {url,title,locator} originals supporting the same fact. Optional published_at '
               'must be timezone-aware. Otherwise give the concrete checked finding, or missing '
-              'link reason and alternate sources tried. Partial coverage only. No other envelope. '
+              'link reason and alternate sources tried. Checked and missing finish successfully '
+              'without publishing a version. These advance daily coverage, not full verification. '
+              'For checked or update only, optional resolved_gaps lists exact snapshot gaps fully '
+              'resolved by this evidence. Omit it for partial progress. No other envelope. '
               'Retry the exact request for its original run_id. Use the full contract for corrections, '
-              'financial review, resolved gaps or completed coverage.'),
+              'financial review or completed verification.'),
 }
 
 
@@ -64,22 +67,26 @@ def _source(entry, now):
 
 
 def daily_item(request, company_id, base, anchor, now):
-    """No fetches, new financial periods, gap removals or complete-coverage claims."""
+    """No fetches, new financial periods or complete-coverage claims."""
     url = _url(request.get('url'))
     coverage = {'from': anchor, 'through': now, 'complete': False,
                 'sources': [{'url': url, 'status': 'ok'}], 'gaps': []}
     item = dict(company_id=company_id, expected_base_hash=base['content_hash'], coverage=coverage)
+    if 'resolved_gaps' in request:
+        coverage['resolved_gaps'] = request['resolved_gaps']
     for mode in ('checked', 'missing'):
         if mode in request:
-            _keys(request, DAILY_CONTRACT[mode], DAILY_CONTRACT[mode])
+            required = DAILY_CONTRACT[mode]
+            _keys(request, (*required, 'resolved_gaps') if mode == 'checked' else required, required)
             _text(request[mode])
             if mode == 'missing':
                 coverage['sources'][0]['status'] = 'failed'
                 coverage['gaps'] = [f"缺失链接 · {request[mode]} ({url})"]
-            return mode, dict(item, result='INCOMPLETE', summary=request[mode])
+            return mode, dict(item, result='MISSING' if mode == 'missing' else 'NO_CHANGE',
+                              summary=request[mode])
 
     required = DAILY_CONTRACT['update']
-    _keys(request, (*required, 'also', 'published_at'), required)
+    _keys(request, (*required, 'also', 'published_at', 'resolved_gaps'), required)
     name = request['section']
     fact, analysis = request['fact'], request['analysis']
     _text(fact)
