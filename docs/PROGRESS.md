@@ -905,3 +905,11 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 - 无新增和实际缺失分别回执 `completed / success=true / checked` 与 `completed / success=true / missing`，无新版本及导出。补核单项可用 `resolved_gaps` 逐字销项，来源失败、并发新增缺口和过期提交均有保护。网页分列执行结果及两种日期。同步接口文档及原任务正文，未新增调度。
 - 真实命令 `./.venv/Scripts/python.exe -m pytest -q tests/test_research_updates.py tests/test_research_mcp.py tests/test_research_http.py tests/test_research_update_worker.py tests/test_dashboard_data.py tests/test_dashboard_views.py --tb=short` 165 通过、1 跳过。全量 `./.venv/Scripts/python.exe -m pytest -q --tb=short` 1053 通过、10 项 Windows 平台限制跳过，均为离线测试。初次运行旧用例有 11 项与旧状态及覆盖定义相关的预期差异，已逐项更新并增加独立回归。
 - 待验证 Linux、生产三组件运行版本、原云端任务正文回读、真实核查和下一轮原任务自动运行。
+
+## 2026-12-31 核查与水位生产验收
+
+- 主分支 `27547407042276f018482934c65acad982f43751` 经 `git push origin main` 触发 [运行 52890512711](https://github.com/qinyinxiaoyun/stockWatcher/actions/runs/52890512711)。`./.venv/Scripts/python.exe tmp/github-ops.py jobs 52890512711` 与 `test-evidence 163741107689` 确认 Linux 离线 1063 项通过，镜像、部署均成功。
+- `./.venv/Scripts/python.exe tmp/dec28-audit.py waterrelease 2754740…` 对照 05:01 后快照，原研究记录、配置、结构均相同。执行 `./.venv/Scripts/python.exe tmp/sync-research-gateway-image.py sync 2754740…`。切换中有一次连接中断与一次三组件状态检查未通过，切换后重新执行 `./.venv/Scripts/python.exe tmp/release-v7-status.py 2754740…` 确认三组件均为该版本且健康，监控开关、权限与环境保持不变，唯一受管备份通过双重摘要和文件头校验。
+- 经 `research_get_snapshot` 和 `research_get_run_status` 验证旧三条回执仍为原始 `incomplete`，日常进度根据三条已登记记录恢复到北京时间 05:01，未改写历史。仅更改原任务 `Automation_532af7615fa0819195d8f04b69954f17` 的正文。经 `automations_update`、`automations_peek` 回读，与任务文件正文逐字一致，原会话、连接、状态、时区及工作日 05:00 不变。
+- 本次按实际核查经 `research_submit_update` 提交 3 条，初次为排队，再逐条查终态和快照。**三条均 `completed`、`success=true`、`check_recorded=true`，无增版和导出。** 兆易 v10 核对境内行动方案 `daily-gigadevice-53de6c929d8d383975969b9db71d9b90`，11:10:27 无新增。阿里 v10 复核 4 份 Form 4 `daily-alibaba-ad604523f51ee8ccf2190fc5f8a5e843`，11:10:38 无新增。中芯 v8 核对香港原件及境内同文，独立 IR 和境内原件未能读取，按常规 `MISSING` 登记 `review-smic-20261231031026`，日常覆盖至 11:10:26。上述时间均为北京时间。
+- `./.venv/Scripts/python.exe tmp/dec28-audit.py waterafter 2754740…` 及 `./.venv/Scripts/python.exe tmp/dec31-water-verify.py 2754740… peers` 只读确认每家实际窗口从 05:01 续查，原 33 份版本指纹、导出和 6 项旧缺口保留。完整核验日期分别为 12 月 1 日、11 月 11 日、11 月 11 日。概览及详情均出现正确状态与双日期，124 个来源锚点与 13 组新闻前后选版均通过，无挂起检查。原任务下一轮自动运行待实测。
