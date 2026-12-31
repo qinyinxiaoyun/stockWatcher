@@ -890,3 +890,10 @@ Docker提示宿主机缺少swap限制能力；已核对内存上限生效，但�
 
 - 继续核对 [意法 12 月 10 日说明](https://newsroom.st.com/media-center/press-item.html/stm32-pioneering-the-convergence-era-2026.html)、[新唐三季度说明会](https://www.nuvoton.com/news/news/all/TSNuvotonNews-000645/)及 [11 月收入](https://www.nuvoton.com/about-nuvoton/investors/financial-information/monthly-revenue/2026/index.html)。把本地交付、工具复用作为国产替代的竞争条件，并标明华邦合并收入已含新唐，新唐含服务器、电池管理等产品，不可重复加总或把其全部收入当成 MCU 销量。中芯 12 月 29 日转载附件的股数与港交所原件一致，仍未取得上交所该条直链，未再次增版。
 - 项目 Python 3.12 运行 `tmp/dec30-peer.py` 通过。研究连接提交 `research-20261230-gigadevice-mcu-comparison-v1`，北京时间 10:06:39 兆易 v9→v10，保存和导出均成功。按回执、全文与模拟结果三方比对通过。执行 `tmp/dec28-audit.py peers30 fc3f846…`、`tmp/dec30-live-context.py fc3f846… peers` 和 `tmp/release-v7-status.py fc3f846…`，三家依次为 v10、v10、v8，共 124 个来源锚点，生产数据库查询只读，13 组新闻的更新前后检查通过，最大摘录 15867 字节。备份仅一份且校验有效。仍保留历史资料缺口，下次实际定时提交另验。
+
+## 2026-12-31 原任务三家公司自动提交实跑验收
+
+- 回读原云端任务，计划北京时间 05:00，05:00:52 启动、05:01:54 完成，耗时约 62 秒。报告逐家列出的新编号与生产 `research_get_snapshot`、`research_get_run_status` 一一匹配。无模拟写入或人工补交。
+- 05:01:15 兆易创新 v10，`daily-gigadevice-0a5a4ff5af2baafb277ab1be1a6a42e5`。05:01:24 阿里巴巴 v10，`daily-alibaba-4c35367cc395f93202c2b462df286d83`。05:01:34 中芯国际 v8，`daily-smic-a31b05d0646f4cf05265f8f54e2bd758`。三条均为 `daily_kind=checked`、`check_recorded=true`、错误为空。核查对象分别为兆易境内置换公告、阿里 Form 4 和中芯港股翌日披露表，已在前一日档案中记录。三份检查均成功，未重复增版或重新导出。
+- `./.venv/Scripts/python.exe tmp/dec28-audit.py next31 fc3f846…` 对照前一日，12 月研究台账从 25 项增至 28 项，全部历史档案仍为 33 个版本，三家当前指纹、导出、就绪状态一致，队列无挂起，完整性通过。`./.venv/Scripts/python.exe tmp/dec31-verify.py fc3f846… peers` 只读核对三份检查的成功来源、核查记录、页面收件与检查时间、最近实质更新时间、历史覆盖起点、124 个证据锚点及 13 组新闻前后选版。另查发行人 SEC 目录及港交所三家公司目录，所见最新记录未提供需要重复增版的新事实。
+- 本轮 `incomplete` 表示历史资料尚未完整覆盖。12 月 31 日所核材料没有需要新发布的变化，因此本次定时实跑覆盖了自动提交核查记录的路径。实质新增、保存和导出路径由 12 月 30 日的真实提交验证。原任务简报仍将 `incomplete` 放在标题，已仅将正文最后一段改为优先区分已发布、已核查无新增、缺失链接和实际错误。其余执行步骤逐字不变，回读确认与 `docs/RESEARCH_DAILY_PROMPT.md` 一致，任务 ID、连接、启用状态、时区和工作日 05:00 均未改变。新措辞尚未经历下一次定时输出。
